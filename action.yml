@@ -1,0 +1,30 @@
+name: codebase-to-diagram
+description: Fail a pull request when frontend, API, database and Compose stop agreeing, and draw the break.
+branding: { icon: git-merge, color: red }
+inputs:
+  path: { description: Directory to check, default: . }
+  strict: { description: Set to "true" to fail on warnings as well, default: "false" }
+  lang: { description: en or vi, default: en }
+  svg: { description: Where to write the drawing, default: c2d.svg }
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with: { node-version: 24 }
+    - name: Build codebase-to-diagram
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+    - name: Check
+      shell: bash
+      # Inputs travel through the environment so that their text is never parsed by the shell.
+      env:
+        C2D: ${{ github.action_path }}/dist/cli.js
+        C2D_PATH: ${{ inputs.path }}
+        C2D_STRICT: ${{ inputs.strict }}
+        C2D_LANG: ${{ inputs.lang }}
+        C2D_SVG: ${{ inputs.svg }}
+      run: |
+        args=(check "$C2D_PATH" --format github --lang "$C2D_LANG" --svg "$C2D_SVG")
+        if [ "$C2D_STRICT" = "true" ]; then args+=(--strict); fi
+        node "$C2D" "${args[@]}"

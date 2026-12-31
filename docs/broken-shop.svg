@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 704" width="1200" height="704" role="img" aria-labelledby="c2d-title c2d-desc">
+<title id="c2d-title">Where broken-shop is broken</title><desc id="c2d-desc">Column orders.status does not exist. GET /api/v1/shops/{shop}/product has no matching route. api connects to &quot;postgres&quot;, which is not a service</desc>
+<style>
+.p{fill:#fff}.solid{fill:#fff;stroke:#59636e}.plain{fill:#f6f8fa;stroke:#d1d9e0}.ghost{fill:#fff5f5;stroke:#cf222e;stroke-dasharray:5 4}
+.ink{fill:#1f2328}.muted,.head{fill:#59636e}.red{fill:#cf222e}.line{fill:none;stroke:#8c959f}.lred{fill:none;stroke:#cf222e}.rule{stroke:#d1d9e0}.a{fill:#8c959f}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace}.sans{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}.b{font-weight:600}.head{letter-spacing:.04em}
+@media (prefers-color-scheme:dark){.p{fill:#0d1117}.solid{fill:#0d1117;stroke:#9198a1}.plain{fill:#151b23;stroke:#3d444d}.ghost{fill:#25171c;stroke:#ff7b72}.ink{fill:#f0f6fc}.muted,.head{fill:#9198a1}.red{fill:#ff7b72}.line{stroke:#656c76}.lred{stroke:#ff7b72}.rule{stroke:#3d444d}.a{fill:#656c76}}
+</style>
+<rect class="p" width="1200" height="704"/>
+<line class="rule" x1="32" x2="1168" y1="126" y2="126"/>
+<line class="rule" x1="32" x2="1168" y1="304" y2="304"/>
+<line class="rule" x1="32" x2="1168" y1="482" y2="482"/>
+<line class="rule" x1="32" x2="1168" y1="660" y2="660"/>
+<path class="line" stroke-width="1.5" d="M332 186.5L396 186.5"/>
+<path class="a" d="M396 186.5l-8 -4v8z"/>
+<path class="lred" stroke-width="1.5" d="M736 186.5L766 186.5"/>
+<path class="lred" stroke-width="1.5" d="M798 186.5L828 186.5"/>
+<path class="line" stroke-width="1.5" d="M332 372.5L396 372.5"/>
+<path class="a" d="M396 372.5l-8 -4v8z"/>
+<path class="lred" stroke-width="1.5" d="M736 372.5L766 372.5"/>
+<path class="lred" stroke-width="1.5" d="M798 372.5L828 372.5"/>
+<path class="lred" stroke-width="1.5" d="M736 550.5L766 550.5"/>
+<path class="lred" stroke-width="1.5" d="M798 550.5L828 550.5"/>
+<path class="lred" stroke-width="2.5" stroke-linecap="round" d="M776 180.5l12 12m0 -12l-12 12"/>
+<path class="lred" stroke-width="2.5" stroke-linecap="round" d="M776 366.5l12 12m0 -12l-12 12"/>
+<path class="lred" stroke-width="2.5" stroke-linecap="round" d="M776 544.5l12 12m0 -12l-12 12"/>
+<rect class="solid" x="32" y="168" width="300" height="37" rx="6"/>
+<rect class="solid" x="396" y="168" width="340" height="53" rx="6"/>
+<rect class="ghost" x="828" y="168" width="340" height="53" rx="6"/>
+<rect class="plain" x="828" y="231" width="340" height="53" rx="6"/>
+<rect class="solid" x="32" y="346" width="300" height="53" rx="6"/>
+<rect class="plain" x="396" y="346" width="340" height="53" rx="6"/>
+<rect class="ghost" x="828" y="346" width="340" height="53" rx="6"/>
+<rect class="plain" x="828" y="409" width="340" height="53" rx="6"/>
+<rect class="solid" x="396" y="524" width="340" height="69" rx="6"/>
+<rect class="ghost" x="828" y="524" width="340" height="53" rx="6"/>
+<rect class="plain" x="828" y="587" width="340" height="53" rx="6"/>
+<text class="sans ink b" x="32" y="48" font-size="24">Where broken-shop is broken</text>
+<text class="sans muted" x="32" y="74" font-size="14">3 breaks · 4 links verified · 0 not certain</text>
+<text class="sans head b" x="32" y="112" font-size="11">CALLER</text>
+<text class="sans head b" x="396" y="112" font-size="11">THROUGH</text>
+<text class="sans head b" x="828" y="112" font-size="11">EXPECTED ON THE OTHER SIDE</text>
+<text class="sans ink b" x="32" y="156" font-size="14">Column orders.status does not exist</text>
+<text class="mono ink b" x="44" y="193" font-size="13"><title>web/src/Orders.tsx</title>Orders.tsx</text>
+<text class="mono ink b" x="408" y="193" font-size="13">GET /v1/shops/{shop:guid}/orders</text>
+<text class="mono muted" x="408" y="209" font-size="11"><title>api/Endpoints/OrderRoutes.cs:7</title>SQL OrderRoutes.cs:7</text>
+<text class="mono red b" x="840" y="193" font-size="13">orders.status</text>
+<text class="sans red" x="840" y="209" font-size="11">missing</text>
+<text class="mono ink" x="840" y="256" font-size="13">renamed to state</text>
+<text class="mono muted" x="840" y="272" font-size="11">changed at: db/migrations/002_order_state.sql:2</text>
+<text class="sans red b" x="782" y="170.5" font-size="11" text-anchor="middle">no column</text>
+<text class="sans ink b" x="32" y="334" font-size="14">GET /api/v1/shops/{shop}/product has no matching route</text>
+<text class="mono ink b" x="44" y="371" font-size="13"><title>web/src/Catalog.tsx:9</title>Catalog.tsx:9</text>
+<text class="mono muted" x="44" y="387" font-size="11">web/src</text>
+<text class="mono ink" x="408" y="371" font-size="13">proxy /api/ → /</text>
+<text class="mono muted" x="408" y="387" font-size="11">web/nginx.conf:4</text>
+<text class="mono red b" x="840" y="371" font-size="13">GET /v1/shops/{shop}/product</text>
+<text class="sans red" x="840" y="387" font-size="11">missing</text>
+<text class="mono ink" x="840" y="434" font-size="13">GET /v1/shops/{shop:guid}/products</text>
+<text class="mono muted" x="840" y="450" font-size="11">exists: api/Endpoints/ProductRoutes.cs:4</text>
+<text class="sans red b" x="782" y="356.5" font-size="11" text-anchor="middle">404</text>
+<text class="sans ink b" x="32" y="512" font-size="14">api connects to &quot;postgres&quot;, which is not a service</text>
+<text class="mono ink b" x="408" y="549" font-size="13">api</text>
+<text class="mono ink" x="408" y="565" font-size="11">SHOP_DB=…postgres…</text>
+<text class="mono muted" x="408" y="581" font-size="11">compose.yaml:9</text>
+<text class="mono red b" x="840" y="549" font-size="13">postgres</text>
+<text class="sans red" x="840" y="565" font-size="11">missing</text>
+<text class="mono ink" x="840" y="612" font-size="13">db</text>
+<text class="mono muted" x="840" y="628" font-size="11">exists: compose.yaml:2</text>
+<text class="sans red b" x="782" y="534.5" font-size="11" text-anchor="middle">no host</text>
+<text class="sans muted" x="32" y="684" font-size="12">Solid boxes exist. Dashed red boxes are expected by the code but missing.</text>
+</svg>

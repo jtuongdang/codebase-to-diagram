@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.c2d/
+*.tgz
+.DS_Store

@@ -1,0 +1,54 @@
+{
+  "name": "codebase-to-diagram",
+  "version": "0.1.0",
+  "description": "Find where your frontend, API, database and Docker Compose no longer agree, and draw the break.",
+  "type": "module",
+  "bin": {
+    "c2d": "dist/cli.js",
+    "codebase-to-diagram": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "skills",
+    "LICENSE",
+    "README.md",
+    "README.vi.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=4 tests/*.test.ts",
+    "prepack": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && npm run build",
+    "examples": "node src/cli.ts draw examples/broken-shop -o docs/broken-shop.svg && node src/cli.ts draw examples/broken-shop -o docs/broken-shop.vi.svg --lang vi && node src/cli.ts map examples/broken-shop -o docs/broken-shop-map.svg"
+  },
+  "keywords": [
+    "diagram",
+    "architecture",
+    "static-analysis",
+    "api",
+    "postgres",
+    "docker-compose",
+    "aspnetcore",
+    "agent-skills",
+    "drift"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtuongdang/codebase-to-diagram.git"
+  },
+  "dependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "libpg-query": "18.3.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

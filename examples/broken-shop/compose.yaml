@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+  api:
+    build: ./api
+    environment:
+      SHOP_DB: Host=postgres;Database=shop;Username=shop;Password=${DB_PASSWORD}
+    depends_on:
+      - db
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    depends_on:
+      - api

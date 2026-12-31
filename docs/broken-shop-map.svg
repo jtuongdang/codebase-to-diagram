@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="c2d-title c2d-desc">
+<title id="c2d-title">How broken-shop fits together</title><desc id="c2d-desc">3 breaks · 4 links verified · 0 not certain</desc>
+<style>
+.p{fill:#fff}.solid{fill:#fff;stroke:#59636e}.plain{fill:#f6f8fa;stroke:#d1d9e0}.ghost{fill:#fff5f5;stroke:#cf222e;stroke-dasharray:5 4}
+.ink{fill:#1f2328}.muted,.head{fill:#59636e}.red{fill:#cf222e}.line{fill:none;stroke:#8c959f}.lred{fill:none;stroke:#cf222e}.rule{stroke:#d1d9e0}.a{fill:#8c959f}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace}.sans{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}.b{font-weight:600}.head{letter-spacing:.04em}
+@media (prefers-color-scheme:dark){.p{fill:#0d1117}.solid{fill:#0d1117;stroke:#9198a1}.plain{fill:#151b23;stroke:#3d444d}.ghost{fill:#25171c;stroke:#ff7b72}.ink{fill:#f0f6fc}.muted,.head{fill:#9198a1}.red{fill:#ff7b72}.line{stroke:#656c76}.lred{stroke:#ff7b72}.rule{stroke:#3d444d}.a{fill:#656c76}}
+</style>
+<rect class="p" width="1200" height="360"/>
+<line class="rule" x1="32" x2="1168" y1="316" y2="316"/>
+<path class="line" stroke-width="1.45" d="M332 242C364 242 364 213 396 213"/>
+<path class="line" stroke-width="1" d="M736 201.5C782 201.5 782 155 828 155"/>
+<path class="lred" stroke-width="1.45" d="M736 213C782 213 782 213 828 213"/>
+<path class="line" stroke-width="1" d="M736 224.5C782 224.5 782 271 828 271"/>
+<rect class="solid" x="32" y="161" width="300" height="46" rx="6"/>
+<rect class="solid" x="32" y="219" width="300" height="46" rx="6"/>
+<rect class="solid" x="396" y="190" width="340" height="46" rx="6"/>
+<rect class="solid" x="828" y="132" width="340" height="46" rx="6"/>
+<rect class="solid" x="828" y="190" width="340" height="46" rx="6"/>
+<rect class="solid" x="828" y="248" width="340" height="46" rx="6"/>
+<text class="sans ink b" x="32" y="48" font-size="24">How broken-shop fits together</text>
+<text class="sans muted" x="32" y="74" font-size="14">3 breaks · 4 links verified · 0 not certain</text>
+<text class="sans head b" x="32" y="112" font-size="11">SCREENS</text>
+<text class="sans head b" x="396" y="112" font-size="11">API</text>
+<text class="sans head b" x="828" y="112" font-size="11">TABLES</text>
+<text class="mono red" x="44" y="189" font-size="13"><title>web/src/Catalog.tsx</title>Catalog.tsx</text>
+<text class="sans muted" x="320" y="188" font-size="11" text-anchor="end">1 calls</text>
+<text class="mono ink" x="44" y="247" font-size="13"><title>web/src/Orders.tsx</title>Orders.tsx</text>
+<text class="sans muted" x="320" y="246" font-size="11" text-anchor="end">2 calls</text>
+<text class="mono ink" x="408" y="218" font-size="13">/v1</text>
+<text class="sans muted" x="724" y="217" font-size="11" text-anchor="end">3 routes</text>
+<text class="mono ink" x="840" y="160" font-size="13">customers</text>
+<text class="mono red" x="840" y="218" font-size="13">orders</text>
+<text class="mono ink" x="840" y="276" font-size="13">products</text>
+<text class="sans muted" x="32" y="340" font-size="12">Line weight follows the number of links. Red marks a break.</text>
+</svg>
