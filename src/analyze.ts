@@ -189,7 +189,7 @@ function link(x: LinkInput): { calls: CallInfo[]; findings: Finding[] } {
   const goodBases = new Set<string>(); const direct = new Set<string>();
   const pkg = (f: string) => { let d = posix.dirname(f); while (d !== '.' && !x.tree.has(d + '/package.json')) d = posix.dirname(d); return d; };
   for (const call of x.requests) {
-    let url = call.url; const info: CallInfo = { call, path: `${call.methods?.join('|') ?? '?'} ${tidyPath(url)}`, status: 'ok', route: null }; calls.push(info);
+    let url = call.url; const info: CallInfo = { call, path: `${call.methods?.join('|') ?? '?'} [external]`, status: 'ok', route: null }; calls.push(info);
     if (call.external !== undefined) {
       const host = call.external.split(':')[0].replace(/\{.*$/, '');
       if (!/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?)$/.test(host) && !x.serviceNames.has(host)) { info.status = 'external'; continue; }
@@ -333,12 +333,12 @@ function containers(tree: Tree, compose: Compose, reads: ReturnType<typeof requi
   const target = (h: string, at: Loc, text: string) => { const s = code(at.file); if (!s || names.has(h)) return; const t = compose.services.find((o) => image(o) === h.toLowerCase()) ?? compose.services.find((o) => o.names.has(near(h, [...names])[0] ?? '')); const c = t?.name; add('host-missing', `${at.file}|${h}`, { level: 'error', data: { service: s.name, name: h, key: text }, wants: [{ at, text }], has: t ? [{ at: t.at, text: t.name }] : [], hint: c ?? null }); };
   for (const f of tree.files.filter((n) => /nginx[^/]*\.(conf|template)|\.nginx$|conf\.d\/[^/]+\.conf$/i.test(n))) {
     const text = tree.read(f).replace(/#[^\n]*/g, (m) => ' '.repeat(m.length)); const ups = new Set([...text.matchAll(/\bupstream\s+(\S+)\s*\{/g)].map((m) => m[1])); const line = (i: number) => text.slice(0, i).split('\n').length;
-    for (const m of text.matchAll(/\b(?:proxy_pass\s+https?:\/\/|server\s+|set\s+\$\w+\s+["']?(?:https?:\/\/)?)([A-Za-z][\w-]*)(?=:\d+|\/|;)[^;{\n]*;/g)) if (!ups.has(m[1]) && !/^(localhost|unix)$/.test(m[1])) target(m[1], { file: f, line: line(m.index) }, m[0].trim());
+    for (const m of text.matchAll(/\b(?:proxy_pass\s+https?:\/\/|server\s+|set\s+\$\w+\s+["']?(?:https?:\/\/)?)([A-Za-z][\w-]*)(?=:\d+|\/|;)[^;{\n]*;/g)) if (!ups.has(m[1]) && !/^(localhost|unix)$/.test(m[1])) target(m[1], { file: f, line: line(m.index) }, `nginx → ${m[1]}`);
   }
   for (const s of python) for (const n of s.root.all('keyword_argument')) {
     if (!/^(host|base_url|url)$/.test(n.f('name')?.text ?? '') || n.f('value')?.type !== 'string') continue;
     const v = n.f('value')!.kids.filter((c) => c.type === 'string_content').map((c) => c.text).join('');
-    for (const h of /^[a-z][\w-]*$/i.test(v) && v !== 'localhost' && n.f('name')!.text === 'host' ? [v] : hostsIn(v)) target(h, { file: s.path, line: n.line }, n.text.slice(0, 80));
+    for (const h of /^[a-z][\w-]*$/i.test(v) && v !== 'localhost' && n.f('name')!.text === 'host' ? [v] : hostsIn(v)) target(h, { file: s.path, line: n.line }, `${n.f('name')!.text} → ${h}`);
   }
   return out;
 }

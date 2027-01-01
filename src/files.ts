@@ -52,6 +52,8 @@ export function openTree(root: string, exclude: string[] = []): Tree {
   return {
     root, files, skipped, has: (p) => set.has(posix.normalize(p)),
     read(p) {
+      p = posix.normalize(p);
+      if (!set.has(p)) throw new Error('file outside the scan');
       if (/(^|\/)\.env(\.(?!example$|sample$|template$)[^/]*)?$/.test(p)) throw new Error('refusing to read ' + p);
       let t = cache.get(p);
       if (t === undefined) { t = decode(readFileSync(join(root, p))); cache.set(p, t); }

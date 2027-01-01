@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { analyze, type Config, type Model } from './analyze.ts';
 import { drawBreaks, drawMap } from './draw.ts';
-import { decode } from './files.ts';
 import { fix, title, type Lang } from './i18n.ts';
 import { githubReport, jsonReport, plain, textReport } from './report.ts';
 import { problems, toSvg, type Scene } from './scene.ts';
@@ -36,11 +36,15 @@ class Usage extends Error {}
 /** Writes through a temporary file, so an interrupted run never leaves half a drawing. */
 function save(file: string, data: string): void {
   const path = resolve(file); mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`; writeFileSync(tmp, data); renameSync(tmp, path);
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(tmp, data, { flag: 'wx', mode: 0o600 });
+  try { renameSync(tmp, path); } catch (error) { unlinkSync(tmp); throw error; }
 }
 function readJson<T>(file: string): T | null {
-  if (!existsSync(file)) return null;
-  try { return JSON.parse(readFileSync(file, 'utf8')) as T; } catch (e) { throw new Usage(`${file}: ${(e as Error).message}`); }
+  const st = lstatSync(file, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (!st.isFile()) throw new Usage(`${file} must be a regular JSON file`);
+  try { return JSON.parse(readFileSync(file, 'utf8')) as T; } catch { throw new Usage(`Cannot read valid JSON from ${file}`); }
 }
 function config(root: string): Config {
   const c = readJson<Config>(join(root, CONFIG)) ?? {};
@@ -80,8 +84,11 @@ async function main(argv: string[]): Promise<number> {
   const accepted = new Set((readJson<{ accepted?: { id: string }[] }>(join(root, BASELINE))?.accepted ?? []).map((a) => a.id));
   if (command === 'explain') {
     const f = m.findings.find((x) => x.id === wanted); if (!f) throw new Usage(`no finding ${wanted} in ${root}`);
-    const line = (k: string, e: { at: { file: string; line: number }; text: string }) => { const src = decode(readFileSync(join(m.root, e.at.file))).split('\n')[e.at.line - 1] ?? ''; return `${k} ${e.at.file}:${e.at.line}\n    ${plain(src.trim().slice(0, 200))}`; };
-    process.stdout.write([plain(title(f, lang)), ...f.wants.map((w) => line('wants', w)), ...f.has.map((h) => line('found', h)), ...f.routes.map((r) => `route ${r}`), ...f.screens.map((s) => `screen ${s}`), fix(f, lang) ?? ''].filter(Boolean).join('\n') + '\n'); return 0;
+    // Use the same evidence as the report. A source line can contain unrelated credentials.
+    const field = (value: string) => plain(value).replace(/[\r\n\t]/g, ' ');
+    const line = (k: string, e: { at: { file: string; line: number }; text: string }) =>
+      `${k} ${field(e.at.file)}:${e.at.line}\n    ${field(e.text)}`;
+    process.stdout.write([field(title(f, lang)), ...f.wants.map((w) => line('wants', w)), ...f.has.map((h) => line('found', h)), ...f.routes.map((r) => `route ${field(r)}`), ...f.screens.map((s) => `screen ${field(s)}`), field(fix(f, lang) ?? '')].filter(Boolean).join('\n') + '\n'); return 0;
   }
   if (command === 'draw' || command === 'map') { const file = v.out ?? 'c2d.svg'; draw(command === 'map' ? drawMap(m, lang) : drawBreaks(m, lang), file); process.stdout.write(file + '\n'); return 0; }
 

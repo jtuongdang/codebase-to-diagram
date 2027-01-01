@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -65,4 +65,39 @@ test('nothing in the repository is executed', () => {
 test('large and strange files are survived', () => {
   const dir = repo({ ...ok, 'big.ts': `export const x = [${'1,'.repeat(200_000)}];`, 'deep.ts': `const y = ${'('.repeat(4000)}1${')'.repeat(4000)};`, 'chain.ts': `const s = ${Array.from({ length: 3000 }, (_, i) => `"p${i}"`).join(' + ')};`, 'broken.cs': 'class { ((( "unterminated', 'nul.sql': 'create table t(a int);\u0000\u0000', 'bom.sql': '\ufeffcreate table u(a int);' });
   const r = c2d(['check', dir]); assert.equal(r.code, 0, r.err + r.out);
+});
+
+test('explain uses structured evidence and omits credentials from the original lines', () => {
+  const dir = repo({
+    'compose.yaml': 'services:\n  api: { build: ./api, environment: { DB: "Host=oldhost;Password=fixtureOnly42" } }',
+    'api/nginx.conf': 'location / { proxy_pass http://oldweb:80/private?key=fixtureOnly42; }',
+    'api/main.py': 'from fastapi import FastAPI\napp = FastAPI()\nclient = Client(base_url="http://user:fixtureOnly42@oldapi:90/")',
+    'web.js': "fetch('https://user:fixtureOnly42@example.com/private');",
+  });
+  const svg = join(dir, 'report.svg');
+  const r = c2d(['check', dir, '--json', '--svg', svg]);
+  assert.equal(r.code, 1, r.err);
+  const data = JSON.parse(r.out);
+  assert.equal(data.coverage.calls.external, 1);
+  assert.doesNotMatch(r.out + r.err + readFileSync(svg, 'utf8'), /fixtureOnly42|\/private/);
+  for (const host of ['oldhost', 'oldweb', 'oldapi']) {
+    const issue = data.findings.find((f: { title: string }) => f.title.includes(host));
+    assert.ok(issue, host);
+    const detail = c2d(['explain', issue.id, dir]);
+    assert.equal(detail.code, 0);
+    assert.match(detail.out, /wants .+:\d+/);
+    assert.ok(detail.out.includes(host));
+    assert.doesNotMatch(detail.out + detail.err, /fixtureOnly42|Password=|\/private/);
+  }
+  if (process.platform !== 'win32') assert.equal(statSync(svg).mode & 0o077, 0);
+});
+
+test('configuration errors omit input and config symlinks are refused', () => {
+  const dir = repo({ ...ok, 'c2d.config.json': 'invalid private-setting-value' });
+  const result = c2d(['check', dir]);
+  assert.equal(result.code, 2);
+  assert.doesNotMatch(result.err, /private-setting-value/);
+  const other = repo(ok);
+  symlinkSync(join(dir, 'c2d.config.json'), join(other, 'c2d.config.json'));
+  assert.match(c2d(['check', other]).err, /regular JSON file/);
 });
