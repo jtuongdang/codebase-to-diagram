@@ -3,6 +3,8 @@
 [![Phiên bản npm](https://img.shields.io/npm/v/codebase-to-diagram.svg?logo=npm)](https://www.npmjs.com/package/codebase-to-diagram)
 [![Lượt tải npm trong 30 ngày qua](https://img.shields.io/npm/dm/codebase-to-diagram.svg)](https://www.npmjs.com/package/codebase-to-diagram)
 [![Tổng lượt tải npm từ ngày phát hành](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjtuongdang%2Fcodebase-to-diagram%2Fbadges%2Fnpm-downloads.json)](https://www.npmjs.com/package/codebase-to-diagram)
+[![Số sao trên GitHub](https://img.shields.io/github/stars/jtuongdang/codebase-to-diagram.svg?style=flat&logo=github)](https://github.com/jtuongdang/codebase-to-diagram/stargazers)
+[![Trạng thái CI trên nhánh main](https://github.com/jtuongdang/codebase-to-diagram/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jtuongdang/codebase-to-diagram/actions/workflows/ci.yml)
 
 **Tìm chỗ frontend, API, database và Docker Compose không còn khớp nhau, và vẽ ra đúng chỗ đứt.**
 
