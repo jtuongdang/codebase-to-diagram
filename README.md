@@ -2,6 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/codebase-to-diagram.svg?logo=npm)](https://www.npmjs.com/package/codebase-to-diagram)
 [![npm downloads in the last 30 days](https://img.shields.io/npm/dm/codebase-to-diagram.svg)](https://www.npmjs.com/package/codebase-to-diagram)
+[![Total npm downloads since launch](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjtuongdang%2Fcodebase-to-diagram%2Fbadges%2Fnpm-downloads.json)](https://www.npmjs.com/package/codebase-to-diagram)
 
 **Find where your frontend, API, database and Docker Compose no longer agree. Get a picture of the break.**
 

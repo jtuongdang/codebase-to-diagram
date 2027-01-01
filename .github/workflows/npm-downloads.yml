@@ -1,0 +1,64 @@
+name: Total npm downloads
+on:
+  schedule:
+    - cron: '17 12 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: npm-downloads
+
+jobs:
+  badge:
+    if: github.repository == 'jtuongdang/codebase-to-diagram' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Sum complete UTC days since the first public release
+        shell: python
+        run: |
+          import datetime as dt
+          import json
+          import os
+          import urllib.request
+
+          package = 'codebase-to-diagram'
+          start = dt.date(2027, 1, 1)
+          day = dt.timedelta(days=1)
+          yesterday = dt.datetime.now(dt.timezone.utc).date() - day
+          if yesterday < start:
+              print('Waiting for the first complete UTC day.')
+              raise SystemExit(0)
+
+          # npm caps a single query at 18 months. Both endpoints are inclusive.
+          total = 0
+          while start <= yesterday:
+              end = min(dt.date(start.year, 12, 31), yesterday)
+              url = f'https://api.npmjs.org/downloads/point/{start}:{end}/{package}'
+              with urllib.request.urlopen(url, timeout=20) as response:
+                  data = json.load(response)
+              count = data['downloads']
+              if (data['package'], data['start'], data['end']) != (package, str(start), str(end)):
+                  raise ValueError('Unexpected npm package or date range')
+              if type(count) is not int or count < 0:
+                  raise ValueError('Invalid npm download count')
+              total += count
+              start = end + day
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'total={total:,}', file=output)
+        id: count
+
+      - name: Update the badge only when the count changes
+        if: steps.count.outputs.total != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOTAL: ${{ steps.count.outputs.total }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/contents/npm-downloads.json"
+          current=$(gh api "$endpoint?ref=badges")
+          content=$(jq -cn --arg total "$TOTAL" '{schemaVersion:1,label:"total downloads",message:$total,color:"brightgreen"}' | base64 -w0)
+          if [[ $(jq -r .content <<< "$current" | tr -d '\n') == "$content" ]]; then exit 0; fi
+          gh api --silent -X PUT "$endpoint" -f branch=badges -f sha="$(jq -r .sha <<< "$current")" \
+            -f message="Update total npm downloads" -f content="$content"
