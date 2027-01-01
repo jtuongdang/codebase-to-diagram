@@ -14,7 +14,7 @@ npx codebase-to-diagram check . --lang vi
 
 Công cụ chạy offline, không cần AI hay API key, và không bao giờ chạy mã của repo được quét.
 
-> Gói chưa có trên npm. Trong lúc chờ, hãy clone repo này, chạy `npm ci --ignore-scripts && npm run build`, rồi dùng `node dist/cli.js` thay cho `npx codebase-to-diagram`.
+Yêu cầu Node.js 22 trở lên. Để dùng lệnh `c2d` ở mọi thư mục, chạy `npm install -g codebase-to-diagram`.
 
 ## Kiểm tra những gì
 
@@ -48,11 +48,18 @@ Express được đo trên hai backend mã nguồn mở là [node-express-boiler
 
 Cột bị sót là cột không câu truy vấn nào nhắc tên. Đây là mẫu nhỏ, cùng một kiểu dự án. Với repo của bạn có thể còn chỗ chưa tốt, hãy [báo lại](https://github.com/jtuongdang/codebase-to-diagram/issues).
 
+## Bảo mật và dữ liệu
+
+Sau khi cài, CLI phân tích trên máy và không gửi mã nguồn đi. npm có thể tải gói khi bạn chạy npx. Lệnh `explain` chỉ ra tệp, số dòng và bằng chứng đã trích lọc. Báo cáo vẫn có thể chứa đường dẫn, tên dịch vụ, route và cấu trúc cơ sở dữ liệu. Hãy kiểm tra trước khi chia sẻ log, JSON hoặc SVG.
+
+Trên CI, đặt quyền `contents: read`, dùng runner riêng cho mỗi lượt và giữ thông tin đăng nhập môi trường triển khai ngoài job kiểm tra. Xem [chính sách bảo mật](SECURITY.md) và [giấy phép thư viện](THIRD_PARTY_NOTICES.md).
+
 ## Dùng trong pull request
 
 ```yaml
-- uses: actions/checkout@v4
-- uses: jtuongdang/codebase-to-diagram@main
+- uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+  with: { persist-credentials: false }
+- uses: jtuongdang/codebase-to-diagram@2b2e620142739c7bcc4ff6176388e851d3615538
   with: { lang: vi }
 ```
 

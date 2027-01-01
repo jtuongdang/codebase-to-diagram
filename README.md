@@ -22,7 +22,7 @@ npx codebase-to-diagram check .
 
 It runs offline, needs no model or API key, and never executes the code it reads.
 
-> The package is not on npm yet. Until it is, clone this repository, run `npm ci --ignore-scripts && npm run build`, and use `node dist/cli.js` in place of `npx codebase-to-diagram`.
+Requires Node.js 22 or later. To install the `c2d` command globally, run `npm install -g codebase-to-diagram`.
 
 ## What it checks
 
@@ -58,11 +58,18 @@ Express was measured on two open source back ends, [node-express-boilerplate](ht
 
 This is a small sample of one style of codebase. Expect rough edges on yours, and please [report them](https://github.com/jtuongdang/codebase-to-diagram/issues).
 
+## Privacy and security
+
+The installed CLI analyzes files locally and does not upload source code. Running npx may download packages. The `explain` command shows file locations and structured evidence. Logs, JSON and SVG can still contain file paths, service names, routes and database structure. Review them before sharing.
+
+Set `contents: read` in CI, use a disposable runner and keep deployment secrets out of the job. See the [security policy](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
 ## In a pull request
 
 ```yaml
-- uses: actions/checkout@v4
-- uses: jtuongdang/codebase-to-diagram@main
+- uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+  with: { persist-credentials: false }
+- uses: jtuongdang/codebase-to-diagram@2b2e620142739c7bcc4ff6176388e851d3615538
 ```
 
 Breaks appear as annotations on the lines that cause them. To adopt it in a project that already has some, run `c2d accept` and commit `c2d.baseline.json`. From then on only new breaks fail the check.
@@ -81,7 +88,7 @@ Then ask *"does our frontend still match the API?"* The agent runs the tool and 
 c2d check [path]              compare the layers; exit 1 on a break
 c2d draw  [path] -o out.svg   draw the breaks
 c2d map   [path] -o out.svg   draw screens, API areas and tables
-c2d explain <id> [path]       show the source lines behind one finding
+c2d explain <id> [path]       show file locations and structured evidence
 c2d accept [path]             accept today's breaks
 ```
 
