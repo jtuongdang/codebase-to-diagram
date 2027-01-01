@@ -1,6 +1,7 @@
 # Codebase to Diagram
 
 [![Phiên bản npm](https://img.shields.io/npm/v/codebase-to-diagram.svg?logo=npm)](https://www.npmjs.com/package/codebase-to-diagram)
+[![Lượt tải npm trong 30 ngày qua](https://img.shields.io/npm/dm/codebase-to-diagram.svg)](https://www.npmjs.com/package/codebase-to-diagram)
 
 **Tìm chỗ frontend, API, database và Docker Compose không còn khớp nhau, và vẽ ra đúng chỗ đứt.**
 
