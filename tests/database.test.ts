@@ -113,8 +113,8 @@ test('the EF Core snapshot is read as a schema', async () => {
 });
 
 test('another SQL dialect is declined, not misjudged', async () => {
-  const m = await scan({ 'db.sql': 'SET NOCOUNT ON;\nCREATE TABLE Orders (id INT IDENTITY(1,1) PRIMARY KEY, note NVARCHAR(50));\nGO', 'a.cs': `class A { Task X(Db db) => db.Query("select nope from Orders"); }` });
-  assert.deepEqual(rules(m), []); assert.equal(m.queries[0].unsure, 'the database is not PostgreSQL');
+  const m = await scan({ 'db.sql': 'CREATE TABLE Orders (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(50)) ENGINE=InnoDB;', 'a.cs': `class A { Task X(Db db) => db.Query("select nope from Orders"); }` });
+  assert.deepEqual(rules(m), []); assert.equal(m.queries[0].unsure, 'the database is neither PostgreSQL nor SQL Server');
 });
 
 test('a broken column is traced back to the routes and screens that reach it', async () => {

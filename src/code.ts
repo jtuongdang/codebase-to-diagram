@@ -1,5 +1,6 @@
 import type { CsProject } from './csharp.ts';
 import { call } from './csharp.ts';
+import type { JsProject } from './js.ts';
 import type { Schema, Query } from './sql.ts';
 import { readQuery, SQL_START } from './sql.ts';
 import type { Source, Syn } from './syntax.ts';
@@ -64,9 +65,9 @@ const COMMON = new Set(['Add', 'Remove', 'Get', 'Set', 'Select', 'Where', 'Any',
 export class CallGraph {
   private byName = new Map<string, { node: Syn; cls: string | null }[]>();
   private direct = new Map<Syn, Query[]>(); private memo = new Map<Syn, Reach>();
-  private cs: CsProject | null; private sets = new Map<string, string>();
-  constructor(sources: Source[], queries: Query[], cs: CsProject | null, schema: Schema) {
-    this.cs = cs;
+  private cs: CsProject | null; private js: JsProject; private sets = new Map<string, string>();
+  constructor(sources: Source[], queries: Query[], cs: CsProject | null, js: JsProject, schema: Schema) {
+    this.cs = cs; this.js = js;
     for (const s of sources) for (const f of s.root.all('method_declaration', 'local_function_statement', 'function_definition', 'function_declaration', 'method_definition')) {
       const name = f.f('name')?.text; if (!name) continue;
       const e = { node: f, cls: f.up('class_declaration', 'class_definition', 'record_declaration', 'struct_declaration')?.f('name')?.text ?? null };
@@ -75,11 +76,12 @@ export class CallGraph {
     for (const q of queries) { const l = this.direct.get(q.node.src.root); if (l) l.push(q); else this.direct.set(q.node.src.root, [q]); }
     if (cs) for (const s of cs.sources) for (const p of s.root.all('property_declaration')) {
       const t = p.f('type'); if (t?.type !== 'generic_name' || t.kids[0].text !== 'DbSet') continue;
-      const entity = t.kids[1].kids[0].text.split('.').at(-1)!; const table = schema.entities.get(entity) ?? (schema.tables.has(p.f('name')!.text) ? p.f('name')!.text : null);
+      const entity = t.kids[1].kids[0].text.split('.').at(-1)!; const table = schema.entities.get(entity) ?? (schema.table(p.f('name')!.text) ? p.f('name')!.text : null);
       if (table) this.sets.set(p.f('name')!.text, table);
     }
   }
   private targets(from: Syn): Syn[] {
+    if (from.src.lang === 'typescript' || from.src.lang === 'tsx') return this.js.callees(from);
     const out: Syn[] = [];
     for (const i of from.all('invocation_expression', 'method_invocation', 'call')) {
       let name: string, on: Syn | null;

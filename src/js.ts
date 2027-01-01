@@ -11,26 +11,27 @@ export interface ClientCall {
 }
 
 const FN = ['function_declaration', 'function_expression', 'arrow_function', 'method_definition', 'generator_function_declaration', 'generator_function', 'function'];
-const isFn = (n: Syn | null | undefined): boolean => !!n && FN.includes(n.type);
+export const isFn = (n: Syn | null | undefined): boolean => !!n && FN.includes(n.type);
 const VERBS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
 const UNWRAP = new Set(['useCallback', 'useMemo', 'memo', 'forwardRef', 'debounce', 'throttle', 'cache']);
-const strip = (n: Syn | null): Syn | null => {
+export const strip = (n: Syn | null): Syn | null => {
   while (n && ['parenthesized_expression', 'as_expression', 'satisfies_expression', 'non_null_expression', 'type_assertion', 'await_expression'].includes(n.type)) {
     n = n.type === 'type_assertion' ? n.kids.at(-1) ?? null : n.kids[0] ?? null;
   }
   return n;
 };
 
-type Decl =
+export type Decl =
   | { k: 'var'; name: string; init: Syn | null; mutable: boolean; scope: Syn; path: string[]; fallback?: Syn }
   | { k: 'param'; fn: Syn; index: number; path: string[]; fallback?: Syn }
   | { k: 'fn'; node: Syn } | { k: 'class'; node: Syn }
-  | { k: 'import'; from: string; name: string };
+  /** `cjs` marks `const x = require('…')`, which may be used as one value or as a namespace. */
+  | { k: 'import'; from: string; name: string; cjs?: boolean };
 
 /** A value found by following properties; `fn` means "ask the callers of this function". */
-type Found = { node: Syn; env: Env | null } | { fn: Syn } | 'absent' | null;
+export type Found = { node: Syn; env: Env | null } | { fn: Syn } | 'absent' | null;
 /** Values bound to one function's parameters at one call site. */
-interface Env { fn: Syn; site: Syn; args: (Syn | null)[]; props?: Syn; parent: Env | null }
+export interface Env { fn: Syn; site: Syn; args: (Syn | null)[]; props?: Syn; parent: Env | null }
 
 export class JsProject {
   files = new Map<string, Source>();
@@ -50,6 +51,7 @@ export class JsProject {
         const f = c.f('function');
         const name = f?.type === 'identifier' ? f.text : f?.type === 'member_expression' ? f.f('property')?.text : null;
         if (name) push(this.calls, name, c);
+        else if (f?.type === 'call_expression') push(this.calls, '()', c);
       }
       for (const t of s.root.all('jsx_opening_element', 'jsx_self_closing_element')) { const n = t.f('name'); if (n && /^[A-Z]/.test(n.text)) push(this.tags, n.text.split('.').at(-1)!, t); }
       for (const m of s.root.all('method_definition')) if (m.parent?.type === 'class_body') push(this.methods, m.f('name')?.text ?? '', m);
@@ -86,11 +88,18 @@ export class JsProject {
       if (s.type === 'export_statement') { const d = s.f('declaration'); if (d) statement(d); return; }
       if (s.type === 'lexical_declaration' || s.type === 'variable_declaration') {
         for (const d of s.children.filter((c) => c.type === 'variable_declarator')) {
+          const req = this.required(d.f('value'));
+          if (req) {
+            pattern(d.f('name'), req.pick ? [req.pick] : [], (name, path, fallback) => m!.set(name, path.length <= 1 ? { k: 'import', from: req.from, name: path[0] ?? 'default', ...(path.length ? {} : { cjs: true }) } : { k: 'var', name, init: d.f('value'), mutable: false, scope: n, path, fallback }));
+            continue;
+          }
           pattern(d.f('name'), [], (name, path, fallback) => m!.set(name, { k: 'var', name, init: d.f('value'), mutable: s.children[0]?.type !== 'const', scope: n, path, fallback }));
         }
       } else if (s.type === 'function_declaration' || s.type === 'generator_function_declaration') m!.set(s.f('name')!.text, { k: 'fn', node: s });
       else if (s.type === 'class_declaration') m!.set(s.f('name')!.text, { k: 'class', node: s });
       else if (s.type === 'import_statement') {
+        const old = s.kid('import_require_clause'); // import x = require('y')
+        if (old) { const spec = this.string(old.f('source') ?? old.kid('string')); if (spec) m!.set(old.kids[0].text, { k: 'import', from: spec, name: 'default', cjs: true }); return; }
         const from = this.string(s.f('source')); if (!from) return;
         const clause = s.kid('import_clause');
         for (const c of clause?.kids ?? []) {
@@ -100,7 +109,8 @@ export class JsProject {
         }
       }
     };
-    if (isFn(n)) {
+    if (n.type === 'for_in_statement') pattern(n.f('left'), [], (name, path) => m!.set(name, { k: 'param', fn: n, index: 0, path }));
+    else if (isFn(n)) {
       const params = n.f('parameters')?.kids ?? (n.f('parameter') ? [n.f('parameter')!] : []);
       params.forEach((p, index) => {
         const pat = p.f('pattern') ?? p;
@@ -109,16 +119,36 @@ export class JsProject {
     } else for (const s of n.kids) statement(s);
     return m;
   }
-  private lookup(at: Syn, name: string): Decl | null {
+  lookup(at: Syn, name: string): Decl | null {
     for (let n: Syn | null = at; n; n = n.parent) {
-      if (n.type === 'statement_block' || n.type === 'program' || isFn(n)) { const d = this.scope(n).get(name); if (d) return d; }
+      if (n.type === 'statement_block' || n.type === 'program' || n.type === 'for_in_statement' || isFn(n)) { const d = this.scope(n).get(name); if (d) return d; }
     }
     return null;
   }
-  private string(n: Syn | null): string | null {
+  /** `require('x')` or `require('x').y`. */
+  private required(v: Syn | null): { from: string; pick?: string } | null {
+    v = strip(v); let pick: string | undefined;
+    if (v?.type === 'member_expression') { pick = v.f('property')!.text; v = strip(v.f('object')); }
+    if (v?.type !== 'call_expression' || v.f('function')?.text !== 'require') return null;
+    const from = this.string(strip(v.f('arguments')?.kids[0] ?? null)); return from ? { from, ...(pick ? { pick } : {}) } : null;
+  }
+  /** What a CommonJS file exports: the value of `module.exports` under "default", and everything set by name. */
+  private commonjs(src: Source): Map<string, Syn> {
+    let m = this.cjs.get(src); if (m) return m;
+    m = new Map(); this.cjs.set(src, m);
+    if (!/\bexports\b/.test(src.text)) return m;
+    for (const s of src.root.kids) {
+      let a = s.type === 'expression_statement' ? s.kids[0] : null; const names: string[] = [];
+      while (a?.type === 'assignment_expression') { const e = /^(?:module\.)?exports(?:\.(\w+))?$/.exec(a.f('left')!.text); if (e && (e[1] || a.f('left')!.text !== 'exports')) names.push(e[1] ?? 'default'); a = a.f('right'); }
+      if (a) for (const n of names) m.set(n, a);
+    }
+    return m;
+  }
+  private cjs = new Map<Source, Map<string, Syn>>();
+  string(n: Syn | null): string | null {
     return n?.type === 'string' ? n.kids.map((c) => (c.type === 'escape_sequence' ? unescape(c.text) : c.text)).join('') : null;
   }
-  private module(from: string, spec: string): Source | null {
+  module(from: string, spec: string): Source | null {
     const tries: string[] = [];
     if (spec.startsWith('.')) tries.push(posix.join(posix.dirname(from), spec));
     else {
@@ -126,13 +156,13 @@ export class JsProject {
       const m = /^[@~]\/(.*)/.exec(spec); const src = /^(.*?)(?:^|\/)src\//.exec(from);
       if (m && src) tries.push(posix.join(src[1], 'src', m[1]));
     }
-    for (const t of tries) for (const s of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '/index.ts', '/index.tsx', '/index.js', '/index.jsx']) {
+    for (const t of tries) for (const s of ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '/index.ts', '/index.tsx', '/index.js', '/index.jsx', '/index.mjs', '/index.cjs']) {
       const f = this.files.get(posix.normalize(t + s)) ?? this.files.get(posix.normalize((t + s).replace(/\.js$/, '.ts')));
       if (f) return f;
     }
     return null;
   }
-  private exported(src: Source, name: string, depth = 0): { decl: Decl; at: Syn } | null {
+  exported(src: Source, name: string, depth = 0): { decl: Decl; at: Syn } | null {
     if (depth > 6) return null;
     const here = this.scope(src.root);
     for (const s of src.root.kids.filter((k) => k.type === 'export_statement')) {
@@ -143,12 +173,20 @@ export class JsProject {
         if (!from) return here.has(inner) ? this.settle({ decl: here.get(inner)!, at: s }, depth) : null;
         const next = this.module(src.path, from); return next ? this.exported(next, inner, depth + 1) : null;
       }
-      if (name === 'default' && s.children.some((c) => c.type === 'default')) {
-        const v = s.f('value') ?? s.f('declaration');
+      if (name === 'default' && s.children.some((c) => c.type === 'default' || c.type === '=')) {
+        const v = s.f('value') ?? s.f('declaration') ?? s.kids[0];
         if (v?.type === 'identifier') return here.has(v.text) ? this.settle({ decl: here.get(v.text)!, at: v }, depth) : null;
         if (v) return { decl: { k: 'var', name, init: v, mutable: false, scope: src.root, path: [] }, at: v };
       }
       if (!clause && from && s.children.some((c) => c.type === '*')) { const next = this.module(src.path, from); const r = next && this.exported(next, name, depth + 1); if (r) return r; }
+    }
+    const cjs = this.commonjs(src);
+    if (cjs.size) {
+      const v = (name: string, init: Syn) => ({ decl: { k: 'var' as const, name, init, mutable: false, scope: src.root, path: [] }, at: init });
+      const whole = cjs.get('default'); const own = cjs.get(name); if (own) return v(name, own);
+      const req = whole && name === 'default' ? null : this.required(whole ?? null); const next = req && this.module(src.path, req.from); if (next) return this.exported(next, name, depth + 1);
+      const inner = whole && this.member(this.target(whole), name); if (inner) return v(name, inner);
+      return null;
     }
     return name !== 'default' && here.has(name) ? this.settle({ decl: here.get(name)!, at: src.root }, depth) : null;
   }
@@ -157,19 +195,20 @@ export class JsProject {
     const m = this.module(r.at.src.path, r.decl.from);
     return m ? this.exported(m, r.decl.name, depth + 1) : r;
   }
-  private resolve(at: Syn, name: string): { decl: Decl; at: Syn } | null {
+  resolve(at: Syn, name: string): { decl: Decl; at: Syn } | null {
     const d = this.lookup(at, name);
     return d ? this.settle({ decl: d, at }, 0) : null;
   }
 
   /** The object or function an expression stands for, when that is statically certain. */
-  private target(expr: Syn | null, depth = 0): Syn | null {
+  target(expr: Syn | null, depth = 0): Syn | null {
     const n = strip(expr);
     if (!n || depth > 8) return null;
-    if (isFn(n) || n.type === 'object' || n.type === 'class_declaration') return n;
+    if (isFn(n) || n.type === 'object' || n.type === 'class_declaration' || n.type === 'class') return n;
     if (n.type === 'call_expression') {
       const callee = n.f('function')!; const name = (callee.type === 'member_expression' ? callee.f('property')! : callee).text;
       if (name === 'lazy' || name === 'dynamic') return this.lazy(n);
+      if (name === 'require') { const q = this.required(n); const m = q && this.module(n.src.path, q.from); const r = m && this.exported(m, 'default'); return r ? this.declared(r.decl, depth) : null; }
       return UNWRAP.has(name) ? this.target(n.f('arguments')?.kids[0] ?? null, depth + 1) : null;
     }
     if (n.type === 'new_expression') return this.target(n.f('constructor'), depth + 1);
@@ -184,15 +223,16 @@ export class JsProject {
       const prop = n.f('property')!.text; const obj = strip(n.f('object'))!;
       if (obj.type === 'identifier') {
         const d = this.lookup(obj, obj.text);
-        if (d?.k === 'import' && d.name === '*') {
-          const m = this.module(n.src.path, d.from); const r = m && this.exported(m, prop);
-          return !r ? null : r.decl.k === 'fn' || r.decl.k === 'class' ? r.decl.node : r.decl.k === 'var' ? this.target(r.decl.init, depth + 1) : null;
+        if (d?.k === 'import' && (d.name === '*' || d.cjs)) {
+          const m = this.module(obj.src.path, d.from); const r = m && this.exported(m, prop);
+          if (r || !d.cjs) return !r ? null : r.decl.k === 'fn' || r.decl.k === 'class' ? r.decl.node : r.decl.k === 'var' ? this.target(r.decl.init, depth + 1) : null;
         }
       }
       return this.member(this.target(obj, depth + 1), prop, depth);
     }
     return null;
   }
+  private declared(d: Decl, depth: number): Syn | null { return d.k === 'fn' || d.k === 'class' ? d.node : d.k === 'var' && !d.path.length ? this.target(d.init, depth + 1) : null; }
   /** `lazy(() => import('./X'))`, with or without `.then((m) => ({ default: m.X }))`. */
   private lazy(n: Syn): Syn | null {
     const imp = n.all('call_expression').find((c) => c.f('function')?.type === 'import');
@@ -202,7 +242,7 @@ export class JsProject {
     const r = this.exported(m, pick?.type === 'member_expression' ? pick.f('property')!.text : 'default');
     return !r ? null : r.decl.k === 'fn' || r.decl.k === 'class' ? r.decl.node : r.decl.k === 'var' ? this.target(r.decl.init, 1) : null;
   }
-  private member(o: Syn | null, prop: string, depth = 0): Syn | null {
+  member(o: Syn | null, prop: string, depth = 0): Syn | null {
     if (o?.type === 'object') for (const c of o.kids) {
       if (c.type === 'pair' && c.f('key')!.text.replace(/^['"]|['"]$/g, '') === prop) return this.target(c.f('value'), depth + 1) ?? strip(c.f('value'));
       if (c.type === 'shorthand_property_identifier' && c.text === prop) return this.target(c, depth + 1) ?? c;
@@ -214,11 +254,16 @@ export class JsProject {
     }
     return null;
   }
+  /** The value a class gives to `this.name`, in a field or in its constructor. */
+  held(cls: Syn | null, name: string): Syn | null {
+    for (const c of cls?.f('body')?.kids ?? []) if (/field_definition$/.test(c.type) && (c.f('name') ?? c.f('property'))?.text === name && c.f('value')) return c.f('value');
+    const set = (cls?.all('assignment_expression') ?? []).filter((a) => a.f('left')!.text === `this.${name}`); return set.length === 1 ? set[0].f('right') : null;
+  }
 
   // ---------------------------------------------------------------- values
 
   /** Follows `.a.b` into an argument that was written as an object literal. */
-  private project(n: Syn | null, path: string[], env: Env | null, depth: number): Found {
+  project(n: Syn | null, path: string[], env: Env | null, depth: number): Found {
     n = strip(n);
     if (!n) return 'absent';
     if (!path.length) return { node: n, env };
@@ -252,7 +297,7 @@ export class JsProject {
     return null;
   }
   /** What the current call site passed for a parameter. `undefined` means no binding is known. */
-  private bound(d: Extract<Decl, { k: 'param' }>, env: Env | null, extra: string[], depth: number): Found | undefined {
+  bound(d: Extract<Decl, { k: 'param' }>, env: Env | null, extra: string[], depth: number): Found | undefined {
     for (let e = env; e; e = e.parent) {
       if (e.fn !== d.fn) continue;
       const path = [...d.path, ...extra];
@@ -408,7 +453,7 @@ export class JsProject {
     }
     return {};
   }
-  private returns(fn: Syn): Syn[] {
+  returns(fn: Syn): Syn[] {
     const body = fn.f('body'); if (!body) return [];
     if (body.type !== 'statement_block') return [body];
     return body.all('return_statement').filter((r) => { let p = r.parent; while (p && !isFn(p)) p = p.parent; return p === fn; }).map((r) => r.kids[0]).filter(Boolean);
@@ -442,13 +487,15 @@ export class JsProject {
     return this.renamed;
   }
   private renamed: Map<Syn, Set<string>> | null = null;
-  private sites(fn: Syn): Env[] {
+  sites(fn: Syn): Env[] {
     let r = this.siteCache.get(fn); if (!r) this.siteCache.set(fn, (r = this.findSites(fn))); return r;
   }
   private siteCache = new Map<Syn, Env[]>();
   private findSites(fn: Syn): Env[] {
-    const name = this.nameOf(fn); if (!name) return [];
-    const out: Env[] = []; const names = new Set([name, ...(this.localNames().get(fn) ?? [])]);
+    const name = this.nameOf(fn); const names = new Set([...(name ? [name] : []), ...(this.localNames().get(fn) ?? [])]);
+    const out: Env[] = [];
+    // module.exports = (app) => …, run as require('./routes')(app)
+    for (const site of this.calls.get('()') ?? []) if (this.target(site.f('function')) === fn) out.push({ fn, site, args: site.f('arguments')?.kids ?? [], parent: null });
     const cls = fn.type === 'method_definition' && fn.parent?.type === 'class_body';
     for (const nm of names) {
       for (const site of this.calls.get(nm) ?? []) {
@@ -520,6 +567,26 @@ export class JsProject {
     if (obj.type !== 'member_expression' || obj.f('object')?.type !== 'this') return false;
     const cls = obj.up('class_declaration', 'class'); const name = obj.f('property')!.text;
     return !!cls && new RegExp(`\\b${name.replace(/[^\w]/g, '')}\\s*(:\\s*HttpClient\\b|=\\s*inject\\(\\s*HttpClient)`).test(cls.text);
+  }
+
+  /** The functions a piece of code calls, for following a handler down to its queries. */
+  callees(from: Syn): Syn[] {
+    const out: Syn[] = [];
+    for (const c of from.all('call_expression')) {
+      const f = strip(c.f('function')); if (!f) continue; const t = this.target(f);
+      if (isFn(t)) { out.push(t!); continue; }
+      if (t || f.type !== 'member_expression') continue;
+      // `this.orders.list()` on an injected service: certain enough when one class method has that name.
+      const m = this.only(f.f('property')!.text); if (m) out.push(m);
+    }
+    return out;
+  }
+  only(name: string): Syn | null { const all = this.methods.get(name); return all?.length === 1 && name.length > 4 ? all[0] : null; }
+  /** Files reached from these through imports. */
+  reach(from: string[]): Source[] {
+    const seen = new Set<Source>(); const queue = from.map((f) => this.files.get(f)).filter((s): s is Source => !!s);
+    for (let s; (s = queue.pop());) { if (seen.has(s)) continue; seen.add(s); for (const m of s.text.matchAll(/(?:\bfrom|\bimport|\brequire\()\s*\(?\s*['"]([^'"\n]+)['"]/g)) { const n = this.module(s.path, m[1]); if (n) queue.push(n); } }
+    return [...seen];
   }
 
   requests(): ClientCall[] {

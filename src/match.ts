@@ -12,9 +12,9 @@ import { isLit, type Hole, type Sym } from './sym.ts';
  */
 export type Tok =
   | { k: 'c'; c: string }          // one literal character
-  | { k: 'any' }                   // any text, slashes included, may be empty
+  | { k: 'any'; id?: boolean }     // any text, slashes included, may be empty; `id` when it is named like an identifier
   | { k: 'soft' }                  // a plain value such as an id: may span several parameters, never a fixed word
-  | { k: 'seg'; test?: RegExp };   // text without a slash
+  | { k: 'seg'; test?: RegExp; id?: boolean };   // text without a slash
 
 const CONSTRAINT: Record<string, RegExp> = {
   int: /^-?\d+$/, long: /^-?\d+$/, guid: /^[0-9a-f]{8}-?([0-9a-f]{4}-?){3}[0-9a-f]{12}$/i,
@@ -22,6 +22,9 @@ const CONSTRAINT: Record<string, RegExp> = {
 };
 
 const PATHISH = /path|url|uri|route|endpoint|href|suffix|prefix|rest|query|qs|params|search|base|root|scope|resource|target|link/i;
+/** Names of values that single out one record. A variable called `tab` or `action` does pick between fixed words. */
+const IDENTIFIER = /(^|[^a-z])(id|uuid|guid|slug|sku|email|username|number|code|key|ref|token)$/;
+const identifies = (name: string): boolean => { const n = name.split(/[.?!]+/).filter(Boolean).at(-1) ?? ''; return IDENTIFIER.test(n) || /[a-z](Id|Uuid|Guid|Slug|Sku|Email|Number|Code|Key|Ref|Token)$/.test(n); };
 /** `before` is the character in front of the unknown; without a slash there it continues a path or adds a query. */
 export function freedom(h: Hole, before: string): 'any' | 'soft' | 'seg' {
   if (h.segment) return 'seg';
@@ -47,7 +50,7 @@ export function routePattern(sym: Sym, fold: boolean): RoutePattern {
         const body = s.slice(i + 1, j - 1); i = j - 1;
         if (/^\*/.test(body) || /:path$/.test(body)) { cur.toks.push({ k: 'any' }); cur.rest = true; continue; }
         const kind = /^[^:=?]*:(\w+)/.exec(body)?.[1]?.toLowerCase();
-        cur.toks.push({ k: 'seg', test: kind ? CONSTRAINT[kind] : undefined });
+        cur.toks.push({ k: 'seg', test: kind ? CONSTRAINT[kind] : undefined, id: identifies(/^\w*/.exec(body)![0]) });
         if (/\?$/.test(body) || /=/.test(body.replace(/\(.*\)/, ''))) cur.optional = true;
         continue;
       }
@@ -75,7 +78,7 @@ export function callPath(sym: Sym): Sym {
 function callSegments(sym: Sym, fold: boolean): Tok[][] {
   const segs: Tok[][] = [[]];
   for (const p of sym) {
-    if (!isLit(p)) { segs.at(-1)!.push({ k: p.segment ? 'seg' : 'any' }); continue; }
+    if (!isLit(p)) { segs.at(-1)!.push({ k: p.segment ? 'seg' : 'any', id: identifies(p.hole) }); continue; }
     for (const c of p.lit) if (c === '/') segs.push([]); else segs.at(-1)!.push({ k: 'c', c: fold ? c.toLowerCase() : c });
   }
   return segs.filter((s) => s.length);
@@ -108,25 +111,34 @@ function segMatch(call: Tok[], route: Seg): boolean {
   return overlap(call.map((t) => (t.k === 'any' ? { k: 'seg' } : t)), route.toks);
 }
 
-export type Fit = 'strict' | 'possible' | 'none';
+/** `word` lines up too, but only by letting a fixed word and an unknown stand for each other. */
+export type Fit = 'strict' | 'word' | 'possible' | 'none';
+
+/**
+ * `/articles/${slug}` against `/articles/feed`, or `/articles/feed` against `/articles/{slug}`. It may be meant, and
+ * it is also what is left when the right route was renamed.
+ */
+function guess(call: Tok[], route: Seg): boolean {
+  const word = plain(call); const fixed = plain(route.toks);
+  return fixed !== null ? call.every((t) => t.k !== 'c') && call.some((t) => 'id' in t && !!t.id) : word !== null && /^[a-z][a-z-]{2,}$/.test(word) && route.toks.length === 1 && route.toks[0].k === 'seg' && !!route.toks[0].id && !route.toks[0].test;
+}
 
 export function fit(call: Sym, route: RoutePattern): Fit {
   const path = callPath(call);
   const segs = callSegments(path, route.fold);
-  const lines = (cs: Tok[][]) => {
+  const lines = (cs: Tok[][], sure: boolean) => {
     const go = (i: number, j: number): boolean => {
       if (j === route.segs.length) return i === cs.length;
       const r = route.segs[j];
       if (r.rest) return true;
       if (i === cs.length) return r.optional && go(i, j + 1);
-      return (segMatch(cs[i], r) && go(i + 1, j + 1)) || (r.optional && go(i, j + 1));
+      return (segMatch(cs[i], r) && !(sure && guess(cs[i], r)) && go(i + 1, j + 1)) || (r.optional && go(i, j + 1));
     };
     return go(0, 0);
   };
-  if (lines(segs)) return 'strict';
   // "/orders" + qs: an unknown glued to the end of a word is normally a query string.
-  const last = segs.at(-1);
-  if (last && last.length > 1 && last.at(-1)!.k === 'any' && lines([...segs.slice(0, -1), last.slice(0, -1)])) return 'strict';
+  const last = segs.at(-1); const bare = last && last.length > 1 && last.at(-1)!.k === 'any' ? [...segs.slice(0, -1), last.slice(0, -1)] : null;
+  for (const sure of [true, false]) if (lines(segs, sure) || (bare && lines(bare, sure))) return sure ? 'strict' : 'word';
   if (segs.every((s) => plain(s) !== null)) return 'none';
   const join = (list: Tok[][]) => list.flatMap((s) => [{ k: 'c', c: '/' } as Tok, ...s]);
   const callToks: Tok[] = []; let slash = false;

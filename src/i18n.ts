@@ -34,6 +34,7 @@ export function fix(f: Finding, lang: Lang): string | null {
   return null;
 }
 export const WHY: Record<string, T> = {
+  word: ['a fixed word meets a route parameter, which may or may not be meant', 'một từ cố định khớp với tham số của route, chưa rõ có chủ ý không'],
   dynamic: ['part of the URL is only known at run time', 'một phần URL chỉ biết khi chạy'], proxy: ['a proxy rewrite could not be read', 'không đọc được quy tắc rewrite của proxy'],
   dispatch: ['the backend dispatches this prefix by itself', 'backend tự điều phối tiền tố này'], foreign: ['handled by a framework this tool does not read', 'do một framework công cụ chưa đọc được xử lý'],
   base: ['the base address is configured outside the repository', 'địa chỉ gốc được cấu hình ngoài repo'], 'no-backend': ['no API was found in this repository', 'không thấy API nào trong repo'],
@@ -41,7 +42,7 @@ export const WHY: Record<string, T> = {
 /** Reasons recorded by the SQL reader, which also appear in the JSON output as they are. */
 const SQL_VI: Record<string, string> = {
   'one of its tables or columns could not be pinned down': 'có bảng hoặc cột chưa xác định được', 'this SQL is assembled at run time': 'câu SQL được ghép khi chạy', 'this statement has a form the checker does not know': 'dạng câu lệnh chưa hỗ trợ',
-  'the database is not PostgreSQL': 'database không phải PostgreSQL', 'no schema was found in this repository': 'không thấy schema trong repo',
+  'the database is neither PostgreSQL nor SQL Server': 'database không phải PostgreSQL hay SQL Server', 'the repository mixes SQL dialects': 'repo dùng lẫn nhiều loại SQL', 'part of this SQL is added at run time': 'một phần câu SQL được ghép thêm khi chạy', 'no schema was found in this repository': 'không thấy schema trong repo',
 };
 export const sqlWhy = (w: string, lang: Lang): string => (lang === 'vi' ? SQL_VI[w] ?? w : w);
 export const why = (w: string | undefined, lang: Lang): string => (w?.startsWith('prefix ') ? fill(pick(lang, ['something outside the repository seems to strip {p}; set "proxy" in c2d.config.json', 'có vẻ thứ gì đó ngoài repo cắt {p}; hãy đặt "proxy" trong c2d.config.json']), { p: w.slice(7) }) : WHY[w ?? ''] ? pick(lang, WHY[w!]) : w ?? '');

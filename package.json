@@ -32,6 +32,8 @@
     "static-analysis",
     "api",
     "postgres",
+    "sql-server",
+    "express",
     "docker-compose",
     "aspnetcore",
     "agent-skills",

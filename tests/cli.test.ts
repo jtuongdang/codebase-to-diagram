@@ -26,7 +26,7 @@ test('exit codes', () => {
   assert.equal(c2d(['--help']).code, 0); assert.match(c2d(['--version']).out, /^\d+\.\d+\.\d+/);
 });
 test('a repository that is mostly unreadable is not called clean', () => {
-  const r = c2d(['check', repo({ ...ok, 'x.ts': `export const a = (path: string) => fetch('/z/' + path); fetch('/q/' + location.hash.slice(1));`, 'server.js': 'const s = express(); s.get("/z/:id"); s.get("/q/:id");' }), '--lang', 'vi']);
+  const r = c2d(['check', repo({ ...ok, 'x.ts': `export const a = (path: string) => fetch('/z/' + path); fetch('/q/' + location.hash.slice(1));`, 'server.js': 'const s = new Hono(); s.get("/z/:id"); s.get("/q/:id");' }), '--lang', 'vi']);
   assert.equal(r.code, 0); assert.match(r.out, /trong phần kiểm tra được/); assert.doesNotMatch(r.out, /✓/);
 });
 test('warnings fail only with --strict', () => {

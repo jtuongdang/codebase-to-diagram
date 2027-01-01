@@ -23,6 +23,12 @@ for (const [call, path, want] of [
   ['/orders/{order.id}', '/orders/{id}/cancel', 'none'],
   ['/v1/orgs/{org}/sites', '/v1/orgs/{org}/runs/{id}/sites', 'none'],
   ['/orders/{tab}', '/orders/open', 'strict'],
+  ['/orders/{order.id}', '/orders/open', 'word'],
+  ['/orders/{orderId}', '/orders/open', 'word'],
+  ['/orders/{grid}', '/orders/open', 'strict'],
+  ['/orders/open', '/orders/{id}', 'word'],
+  ['/orders/open', '/orders/{orderId?}', 'word'],
+  ['/orders/open', '/orders/{action}', 'strict'],
   ['/v1/{a ? b : c}', '/v1/orders/{id}', 'possible'],
   // Anything named like a path keeps full freedom.
   ['/v1/{path}', '/v1/orders/{id}', 'possible'],

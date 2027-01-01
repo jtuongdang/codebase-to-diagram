@@ -46,7 +46,7 @@ export function jsonReport(m: Model, lang: Lang): string {
     version: 1, coverage: m.coverage, findings: m.findings.map(finding),
     calls: m.calls.map((c) => ({ request: c.path, at: c.call.at, status: c.status, ...(c.route !== null ? { route: m.routes[c.route].label } : {}), ...(c.why ? { why: c.why } : {}) })),
     routes: m.routes.map((r) => ({ route: r.label, at: r.route.at, prefixes: r.route.trail, callers: r.callers.length, tables: r.tables, ...(r.route.partial ? { partial: r.route.partial } : {}) })),
-    tables: [...m.schema.tables.values()].map((x) => ({ name: x.name, at: x.at, columns: [...x.columns.keys()], ...(x.open ? { open: x.open } : {}) })).sort((a, b) => a.name.localeCompare(b.name)),
+    tables: [...m.schema.tables.values()].map((x) => ({ name: x.name, at: x.at, columns: [...x.columns.values()].map((c) => c.name), ...(x.open ? { open: x.open } : {}) })).sort((a, b) => a.name.localeCompare(b.name)),
     services: m.compose.services.map((s) => ({ name: s.name, at: s.at, dependsOn: s.needs.map((n) => ({ on: n.on, condition: n.condition })) })), notes: m.notes,
   }, null, 2) + '\n';
 }

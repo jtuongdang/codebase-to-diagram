@@ -94,7 +94,7 @@ test('a repository with no API says so instead of accusing every call', async ()
 });
 
 test('a framework that is not supported lowers certainty', async () => {
-  const m = await scan({ 'server.js': `const app = express(); app.get('/orders', list);`, 'w.ts': `fetch('/orders'); fetch('/zebra');` });
+  const m = await scan({ 'server.js': `const app = new Hono(); app.get('/orders', list);`, 'w.ts': `fetch('/orders'); fetch('/zebra');` });
   assert.deepEqual(m.findings.map((f) => [f.rule, f.level, f.data.word]), [['route-unhandled', 'warning', 'zebra']]);
 });
 

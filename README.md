@@ -32,7 +32,7 @@ It runs offline, needs no model or API key, and never executes the code it reads
 | API → database | Missing table or column, too many values in an `INSERT`, including columns a later migration renamed or dropped |
 | Containers | A host name or `depends_on` that is no service, a variable the program needs at startup and Compose does not set |
 
-It follows the code the way it is written: request helpers, `axios.create`, props passed through components, `lazy()` imports, `MapGroup` prefixes handed across files, nginx rewrites. SQL is read by PostgreSQL's own parser.
+It follows the code the way it is written: request helpers, `axios.create`, props passed through components, `lazy()` imports, `MapGroup` prefixes and Express routers handed across files, nginx rewrites. PostgreSQL is read by its own parser, SQL Server by a small T-SQL reader that says "not certain" when it meets something it does not know.
 
 ## Can I trust it?
 
@@ -42,15 +42,21 @@ A checker that cries wolf gets switched off, so every link gets one of three ans
 - **Verified**: both ends were found, with file and line.
 - **Not certain**: something is only known at run time. It is counted and explained, never reported as a break.
 
-Measured on two real ASP.NET Core applications that were working at the time: 113 of 117 requests and 149 of 153 SQL statements were verified, with no false alarms. Then a sample of routes and columns was broken, one at a time, in a copy:
+Measured on two real ASP.NET Core applications that were working at the time: 112 of 117 requests and 149 of 153 SQL statements were verified, with no false alarms. Then every route that a screen calls, and a sample of columns, was broken one at a time:
 
 | Introduced break | Found |
 |---|---|
-| Route renamed | 38 of 38 |
-| HTTP method changed | 20 of 20 |
+| Route renamed | 76 of 77 |
+| HTTP method changed | 80 of 81 |
 | Column renamed | 19 of 20 |
 
-The one it missed was a column no query names. This is a small sample of one style of codebase. Expect rough edges on yours, and please [report them](https://github.com/jtuongdang/codebase-to-diagram/issues).
+The missed route and method are the same one: `/health`, which a second back end in that repository also answers. The missed column is one no query names.
+
+A third application, Java on SQL Server, was not as healthy. Of its 784 statements 728 could be checked, and 14 missing tables and columns came up. Each was confirmed by searching the scripts separately: nothing creates them. Renaming a column in memory was noticed 39 times out of 40, and the 40th was again a column no query names.
+
+Express was measured on two open source back ends, [node-express-boilerplate](https://github.com/hagopj13/node-express-boilerplate) and [a RealWorld example](https://github.com/gothinkster/node-express-realworld-example-app). All 34 routes were read correctly. Neither has a frontend, so the requests came from their own tests and comments. Two of those 33 requests had a mistyped path, and both were noticed. Then every fixed word and method that a request depends on was changed, one at a time: 69 of 74 came up as breaks and the other 5 as not certain.
+
+This is a small sample of one style of codebase. Expect rough edges on yours, and please [report them](https://github.com/jtuongdang/codebase-to-diagram/issues).
 
 ## In a pull request
 
@@ -94,8 +100,8 @@ Use `proxy` when something outside the repository rewrites paths.
 | | Checked | Not checked yet |
 |---|---|---|
 | Clients | JavaScript and TypeScript: fetch, axios, ky, Angular `HttpClient`, jQuery, `XMLHttpRequest` | Generated clients, RTK Query, mobile apps |
-| APIs | ASP.NET Core (minimal and controllers), Spring, FastAPI | Express, NestJS, Next.js, Flask, Django, Go, Rails, Laravel and others |
-| Database | PostgreSQL scripts, EF Core snapshots, SQL inside C#, Java, Python, JS and TS | SQL Server, MySQL. ORM queries are not checked |
+| APIs | ASP.NET Core (minimal and controllers), Spring, FastAPI, Express 4 and 5 | NestJS, Next.js, Flask, Django, Go, Rails, Laravel and others |
+| Database | PostgreSQL and SQL Server scripts, EF Core snapshots, SQL inside C#, Java, Python, JS and TS | MySQL, SQLite, Oracle. Stored procedure bodies and ORM queries are not checked |
 | Runtime | Docker Compose, nginx, Vite, Angular and webpack proxies | Kubernetes, Terraform |
 
 When it meets a backend, an ORM or a SQL dialect it cannot read, it lowers its certainty instead of guessing.

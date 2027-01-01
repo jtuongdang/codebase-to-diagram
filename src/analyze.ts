@@ -3,6 +3,7 @@ import { posix } from 'node:path';
 import { CallGraph, queriesIn } from './code.ts';
 import { hostsIn, readCompose, type Compose } from './compose.ts';
 import { CsProject } from './csharp.ts';
+import { ExpressProject } from './express.ts';
 import { requiredEnv } from './env.ts';
 import { isTest, openTree, type Tree } from './files.ts';
 import { JsProject, type ClientCall, type Loc } from './js.ts';
@@ -12,7 +13,7 @@ import { forward, proxyRules, type ProxyRule } from './proxy.ts';
 import { PyProject } from './python.ts';
 import type { Route } from './routes.ts';
 import { JavaProject } from './spring.ts';
-import { applyCodeDdl, near, Schema, type Query } from './sql.ts';
+import { applyCodeDdl, near, Schema, type Dialect, type Query } from './sql.ts';
 import { isLit, literalText, show, type Sym } from './sym.ts';
 import { parseSource, type Lang, type Source } from './syntax.ts';
 
@@ -46,7 +47,7 @@ const WORTH: Partial<Record<Lang, RegExp>> = {
   java: /static\s+final\s+String|final\s+static\s+String|Mapping\(|@(Rest)?Controller|createContext\(|\b(select|insert|update|delete)\s/i, python: /fastapi|APIRouter|environ|\b(select|insert|update|delete)\s/i,
 };
 const FOREIGN: [string, RegExp, RegExp][] = [
-  ['Express', /\.[cm]?[jt]s$/, /\bexpress\(\)|\bexpress\.Router\(|\brequire\(['"]express['"]\)/], ['Fastify', /\.[cm]?[jt]s$/, /\bfastify\(|from ['"]fastify['"]/i], ['NestJS', /\.ts$/, /from ['"]@nestjs\/common['"][\s\S]*@Controller\(/],
+  ['Fastify', /\.[cm]?[jt]s$/, /\bfastify\(|from ['"]fastify['"]/i], ['NestJS', /\.ts$/, /from ['"]@nestjs\/common['"][\s\S]*@Controller\(/],
   ['Hono', /\.[jt]sx?$/, /new Hono[<(]/], ['Koa', /\.[cm]?[jt]s$/, /new Koa\(/], ['tRPC', /\.ts$/, /from ['"]@trpc\/server/], ['Flask', /\.py$/, /\bFlask\(__name__|Blueprint\(/], ['Django', /\.py$/, /\burlpatterns\s*=/],
   ['Go', /\.go$/, /http\.HandleFunc\(|gin\.(Default|New)\(|echo\.New\(|chi\.NewRouter\(|fiber\.New\(|mux\.NewRouter\(/], ['Laravel', /\.php$/, /\bRoute::(get|post|put|resource|apiResource)\(/], ['Rails', /\.rb$/, /routes\.draw/],
   ['JAX-RS', /\.(java|kt)$/, /@Path\(/], ['Ktor', /\.kt$/, /\brouting\s*\{/], ['Spring (Kotlin)', /\.kt$/, /@RestController/], ['Azure Functions', /\.cs$/, /\[HttpTrigger\(/], ['axum/actix', /\.rs$/, /Router::new\(\)|HttpServer::new\(/],
@@ -76,7 +77,7 @@ export async function analyze(root: string, config: Config = {}): Promise<Model>
 
   // ---- database
   const schema = new Schema();
-  await schema.addFiles(tree.files.filter((f) => /\.sql$/i.test(f) && !isTest(f) && !/\.down\.sql$|(^|\/)(down|rollback)\//i.test(f)).map((path) => ({ path, text: tree.read(path) })));
+  await schema.addFiles(tree.files.filter((f) => /\.sql$/i.test(f) && !isTest(f) && !/\.down\.sql$|(^|\/)(down|rollback)\//i.test(f)).map((path) => ({ path, text: tree.read(path) })), driver(tree));
   for (const s of by['c-sharp']) if (/ModelSnapshot\.cs$/.test(s.path)) schema.addSnapshot(s);
   ormTables(tree, schema);
   const read = async () => {
@@ -89,30 +90,31 @@ export async function analyze(root: string, config: Config = {}): Promise<Model>
   };
   let queries = await read();
   if (queries.some((q) => q.ddl)) { for (const q of queries) if (q.ddl) await applyCodeDdl(q, schema); queries = await read(); }
-  const dialect = schema.notes.some((n) => n.kind === 'dialect');
-  notes.push(...(dialect ? schema.notes.filter((n) => n.kind === 'dialect').slice(0, 1) : schema.notes));
-  if (dialect || !schema.tables.size) for (const q of queries) { q.unsure = dialect ? 'the database is not PostgreSQL' : 'no schema was found in this repository'; q.issues = []; }
+  notes.push(...schema.notes);
+  if (schema.declined || !schema.tables.size) for (const q of queries) { q.unsure = schema.declined ?? 'no schema was found in this repository'; q.issues = []; }
   queries = queries.filter((q) => !q.ddl);
 
   // ---- API
   const context = tree.files.filter((f) => /application[^/]*\.(properties|ya?ml)$/.test(f) && !isTest(f)).map((f) => /(?:server\.servlet\.context-path\s*[=:]|context-path\s*:)\s*["']?(\/[^\s"'#]*)/.exec(tree.read(f))?.[1]).find(Boolean) ?? '';
-  const routes: Route[] = [...cs.routes(), ...java.routes(context), ...py.routes()];
+  const express = new ExpressProject(js);
+  const routes: Route[] = [...cs.routes(), ...java.routes(context), ...py.routes(), ...express.routes()];
   const patterns = routes.map((r) => routePattern(r.path, r.fold));
-  const graph = new CallGraph([...by['c-sharp'], ...by.java, ...by.python], queries, by['c-sharp'].length ? cs : null, schema);
+  const graph = new CallGraph([...by['c-sharp'], ...by.java, ...by.python], queries, by['c-sharp'].length ? cs : null, js, schema);
   const infos: RouteInfo[] = routes.map((r) => {
-    const reach = r.handler ? graph.reach(r.handler) : { queries: [], sets: [] }; const t = new Map<string, boolean>();
+    const parts = [...(r.guards ?? []), ...(r.handler ? [r.handler] : [])].map((h) => graph.reach(h)); const reach = { queries: [...new Set(parts.flatMap((p) => p.queries))], sets: parts.flatMap((p) => p.sets) }; const t = new Map<string, boolean>();
     for (const s of reach.sets) t.set(s, false);
     for (const q of reach.queries) { for (const x of q.reads) t.set(x, t.get(x) ?? false); for (const x of q.writes) t.set(x, true); }
     return { route: r, label: `${r.methods?.join('|') ?? 'ANY'} ${show(r.path)}`, callers: [], tables: [...t].map(([name, write]) => ({ name, write })).sort((a, b) => a.name.localeCompare(b.name)), queries: reach.queries.map((q) => queries.indexOf(q)).filter((i) => i >= 0) };
   });
   const foreign = tree.files.flatMap((f) => (isTest(f) ? [] : NEXT.test(f) ? [{ name: 'Next.js', at: { file: f, line: 1 } }] : FOREIGN.filter(([, ext, re]) => ext.test(f) && re.test(tree.read(f))).map(([name]) => ({ name, at: { file: f, line: 1 } }))));
+  foreign.push(...express.unresolved.map((at) => ({ name: 'Express, some routes could not be resolved', at })));
   for (const f of foreign.filter((x, i) => foreign.findIndex((y) => y.name === x.name) === i)) notes.push({ at: f.at, text: f.name, kind: 'backend' });
 
   // ---- frontend to API
   const compose = readCompose(tree); for (const n of compose.notes) notes.push({ ...n, kind: 'syntax' });
   const proxies = proxyRules(tree, js.files, config.proxy); const serviceNames = new Set(compose.services.flatMap((s) => [...s.names]));
   const requests = js.requests(); const findings: Finding[] = [];
-  const linked = link({ tree, requests, routes, patterns, proxies, serviceNames, foreign, sources: [...by['c-sharp'], ...by.java, ...by.python] });
+  const linked = link({ tree, requests, routes, patterns, proxies, serviceNames, foreign, sources: [...by['c-sharp'], ...by.java, ...by.python, ...express.sources()] });
   linked.calls.forEach((c, i) => { if (c.route !== null) infos[c.route].callers.push(i); });
   findings.push(...linked.findings);
 
@@ -124,11 +126,11 @@ export async function analyze(root: string, config: Config = {}): Promise<Model>
   const groups = new Map<string, { q: number[]; issues: Query['issues'] }>();
   queries.forEach((q, i) => { for (const x of q.issues) { const k = x.kind === 'values' ? `values|${x.name}|${q.at.file}|${x.count}` : `${x.kind}|${x.table ?? ''}|${x.name}`; const g = groups.get(k) ?? { q: [], issues: [] }; g.q.push(i); if (!g.issues.some((y) => y.at.file === x.at.file && y.at.line === x.at.line)) g.issues.push(x); groups.set(k, g); } });
   for (const [k, g] of groups) {
-    const x = g.issues[0]; const t = x.table ? schema.tables.get(x.table) : undefined; const cand = x.candidates[0];
+    const x = g.issues[0]; const t = x.table ? schema.table(x.table) : undefined; const cand = x.candidates[0];
     const rule: Rule = x.kind === 'table' ? 'table-missing' : x.kind === 'column' ? 'column-missing' : 'insert-width';
-    const has: Evidence[] = []; const from = x.kind === 'table' ? (cand ? schema.tables.get(cand) : undefined) : t;
+    const has: Evidence[] = []; const from = x.kind === 'table' ? (cand ? schema.table(cand) : undefined) : t;
     if (x.dropped) has.push({ at: x.dropped.at, text: x.dropped.to ? `renamed to ${x.dropped.to}` : x.kind === 'table' ? `DROP TABLE ${x.name}` : `DROP COLUMN ${x.name}` });
-    else if (x.kind === 'column' && cand && t?.columns.get(cand)) has.push({ at: t.columns.get(cand)!.at, text: `${t.name}.${cand}` });
+    else if (x.kind === 'column' && cand && t && schema.column(t, cand)) has.push({ at: schema.column(t, cand)!.at, text: `${t.name}.${cand}` });
     else if (from) has.push({ at: from.at, text: from.name });
     findings.push({
       id: id(rule, k), rule, level: 'error', data: { name: x.name, table: x.table ?? '', count: String(x.count ?? ''), width: x.kind === 'values' ? cand : '' },
@@ -152,6 +154,12 @@ export async function analyze(root: string, config: Config = {}): Promise<Model>
     },
   };
 }
+/** Which database the build files say the code talks to, for scripts that could belong to either. */
+function driver(tree: Tree): Dialect | null {
+  const text = tree.files.filter((f) => !isTest(f) && /(^|\/)(package\.json|pom\.xml|build\.gradle(\.kts)?|pyproject\.toml|requirements[^/]*\.txt)$|\.(cs|fs)proj$|(^|\/)Directory\.Packages\.props$/.test(f)).map((f) => tree.read(f)).join('\n');
+  const ms = /"(mssql|tedious|msnodesqlv8)"|mssql-jdbc|Data\.SqlClient|EntityFrameworkCore\.SqlServer|\bpymssql\b/i.test(text); const pg = /"(pg|postgres|@neondatabase\/serverless)"|Npgsql|postgresql|psycopg|asyncpg/i.test(text);
+  return ms === pg ? null : ms ? 'sqlserver' : 'postgres';
+}
 const ORDER: Rule[] = ['column-missing', 'table-missing', 'insert-width', 'route-missing', 'route-method', 'proxy-mismatch', 'host-missing', 'depends-missing', 'env-missing', 'route-unhandled'];
 const order = (r: Rule) => ORDER.indexOf(r);
 
@@ -162,15 +170,15 @@ function link(x: LinkInput): { calls: CallInfo[]; findings: Finding[] } {
   const allows = (r: Route, m: string[] | null) => !r.methods || !m || m.some((v) => r.methods!.includes(v) || (v === 'HEAD' && r.methods!.includes('GET')));
   interface Hit { best: Fit; route: number | null; method: number | null; opaque: number | null }
   const search = (path: Sym, methods: string[] | null): Hit => {
-    const h: Hit = { best: 'none', route: null, method: null, opaque: null }; let loose: number | null = null;
+    const h: Hit = { best: 'none', route: null, method: null, opaque: null }; let loose: number | null = null, word: number | null = null;
     patterns.forEach((p, i) => {
       const f = fit(path, p); if (f === 'none') return;
-      const catchAll = routes[i].opaque || (p.segs.at(-1)?.rest && !routes[i].path.some((q) => !isLit(q)) && p.segs.length <= 3);
+      const catchAll = routes[i].opaque || (!routes[i].tail && p.segs.at(-1)?.rest && !routes[i].path.some((q) => !isLit(q)) && p.segs.length <= 3);
       if (catchAll) { h.opaque ??= i; return; }
-      if (!allows(routes[i], methods)) { if (f === 'strict') h.method ??= i; return; }
-      if (f === 'strict') { if (h.best !== 'strict' || literal(routes[i]) > literal(routes[h.route!])) h.route = i; h.best = 'strict'; } else loose ??= i;
+      if (!allows(routes[i], methods)) { if (f === 'strict' || f === 'word') h.method ??= i; return; }
+      if (f === 'strict') { if (h.best !== 'strict' || literal(routes[i]) > literal(routes[h.route!])) h.route = i; h.best = 'strict'; } else if (f === 'word') word ??= i; else loose ??= i;
     });
-    if (h.best === 'none' && loose !== null) { h.best = 'possible'; h.route = loose; }
+    if (h.best === 'none' && (word ?? loose) !== null) { h.best = word !== null ? 'word' : 'possible'; h.route = word ?? loose; }
     return h;
   };
   const literal = (r: Route) => literalText(r.path).replace(/\{[^}]*\}/g, '').length;
@@ -201,8 +209,8 @@ function link(x: LinkInput): { calls: CallInfo[]; findings: Finding[] } {
       if (no >= 0 && hops[ok].rule && hops[no].rule) { info.status = 'broken'; bad.push({ info, hops, url, method: null, shift: null, baseKey, opaque: null, mismatch: { ok: hops[ok].rule!, no: hops[no].rule!, path: hops[no].path } }); }
       continue;
     }
-    const loose = hits.find((h) => h.best === 'possible');
-    if (loose) { info.route = loose.route; info.status = 'unverified'; info.why = 'dynamic'; continue; }
+    const loose = hits.find((h) => h.best === 'word') ?? hits.find((h) => h.best === 'possible');
+    if (loose) { info.route = loose.route; info.status = 'unverified'; info.why = loose.best === 'word' ? 'word' : 'dynamic'; continue; }
     if (hops.some((h) => h.unsure)) { info.status = 'unverified'; info.why = 'proxy'; continue; }
     const file = slot(url).split('/').filter(Boolean).at(-1) ?? '';
     if (/\.[a-z0-9]{2,11}$/i.test(file) && !file.includes('{}') && x.tree.files.some((f) => f.endsWith('/' + file) || f === file)) { info.status = 'external'; info.why = 'asset'; continue; }
@@ -229,7 +237,7 @@ function link(x: LinkInput): { calls: CallInfo[]; findings: Finding[] } {
       if (b.mismatch.no.kind === 'dev') level = 'warning';
       has = [{ at: b.mismatch.no.at, text: `${b.mismatch.no.prefix} → ${b.mismatch.no.to}` }, { at: b.mismatch.ok.at, text: `${b.mismatch.ok.prefix} → ${b.mismatch.ok.to}` }];
     } else if (b.method !== null) {
-      rule = 'route-method'; const same = routes.filter((r, i) => fit(seen, patterns[i]) === 'strict' && !r.opaque); data.allowed = [...new Set(same.flatMap((r) => r.methods ?? []))].join(', ');
+      rule = 'route-method'; const like = (k: Fit) => routes.filter((r, i) => !r.opaque && fit(seen, patterns[i]) === k); const exact = like('strict'); const same = exact.length ? exact : like('word'); data.allowed = [...new Set(same.flatMap((r) => r.methods ?? []))].join(', ');
       has = same.slice(0, 3).map((r) => ({ at: r.at, text: `${r.methods?.join('|')} ${show(r.path)}` })); hint = data.allowed;
     } else {
       const opaque = b.opaque !== null ? routes[b.opaque] : null;
@@ -262,7 +270,7 @@ function words(tree: Tree, sources: Source[]): (file: string) => Set<string> {
     const dirs = new Set([id]); const queue = start ? [start] : [];
     for (let b; (b = queue.pop());) { const text = tree.read(b.file); for (const o of builds) if (!dirs.has(o.dir) && o.dir !== '.' && !id.startsWith(o.dir + '/') && new RegExp(`[>\\\\/:"']${posix.basename(o.dir).replace(/[^\w-]/g, '.')}[<\\\\/"'.]`).test(text)) { dirs.add(o.dir); queue.push(o); } }
     const out = new Set<string>();
-    for (const s of sources) { if (start && !dirs.has(home(s.path)?.dir ?? '.')) continue; for (const n of s.root.all('string_literal', 'verbatim_string_literal', 'raw_string_literal', 'interpolated_string_expression', 'string')) for (const w of n.text.toLowerCase().split(/[^a-z0-9_-]+/)) if (w) out.add(w); }
+    for (const s of sources) { if (start && !dirs.has(home(s.path)?.dir ?? '.')) continue; for (const n of s.root.all('string_literal', 'verbatim_string_literal', 'raw_string_literal', 'interpolated_string_expression', 'string', 'template_string', 'regex')) for (const w of n.text.toLowerCase().split(/[^a-z0-9_-]+/)) if (w) out.add(w); }
     memo.set(id, out); return out;
   };
 }

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { analyze, type Config, type Model } from './analyze.ts';
 import { drawBreaks, drawMap } from './draw.ts';
+import { decode } from './files.ts';
 import { fix, title, type Lang } from './i18n.ts';
 import { githubReport, jsonReport, plain, textReport } from './report.ts';
 import { problems, toSvg, type Scene } from './scene.ts';
@@ -79,7 +80,7 @@ async function main(argv: string[]): Promise<number> {
   const accepted = new Set((readJson<{ accepted?: { id: string }[] }>(join(root, BASELINE))?.accepted ?? []).map((a) => a.id));
   if (command === 'explain') {
     const f = m.findings.find((x) => x.id === wanted); if (!f) throw new Usage(`no finding ${wanted} in ${root}`);
-    const line = (k: string, e: { at: { file: string; line: number }; text: string }) => { const src = readFileSync(join(m.root, e.at.file), 'utf8').split('\n')[e.at.line - 1] ?? ''; return `${k} ${e.at.file}:${e.at.line}\n    ${plain(src.trim().slice(0, 200))}`; };
+    const line = (k: string, e: { at: { file: string; line: number }; text: string }) => { const src = decode(readFileSync(join(m.root, e.at.file))).split('\n')[e.at.line - 1] ?? ''; return `${k} ${e.at.file}:${e.at.line}\n    ${plain(src.trim().slice(0, 200))}`; };
     process.stdout.write([plain(title(f, lang)), ...f.wants.map((w) => line('wants', w)), ...f.has.map((h) => line('found', h)), ...f.routes.map((r) => `route ${r}`), ...f.screens.map((s) => `screen ${s}`), fix(f, lang) ?? ''].filter(Boolean).join('\n') + '\n'); return 0;
   }
   if (command === 'draw' || command === 'map') { const file = v.out ?? 'c2d.svg'; draw(command === 'map' ? drawMap(m, lang) : drawBreaks(m, lang), file); process.stdout.write(file + '\n'); return 0; }

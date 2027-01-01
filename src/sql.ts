@@ -3,19 +3,26 @@ import { posix } from 'node:path';
 import { lineAt, lineStarts, type Source, type Syn } from './syntax.ts';
 import { isLit, type Sym } from './sym.ts';
 import type { Loc } from './js.ts';
+import { parseQuery, parseScript, Unknown, type Change } from './tsql.ts';
 
 const pg = createRequire(import.meta.url)('libpg-query') as { parse(q: string): Promise<{ stmts?: { stmt: Node; stmt_location?: number; stmt_len?: number }[] }> };
 type Node = Record<string, any>;
 
-export interface Column { name: string; at: Loc; type: string }
+/** `dirs` are the folders whose scripts give the table this column. */
+export interface Column { name: string; at: Loc; type: string; dirs?: Set<string> }
 /** Something a later migration took away; `to` is its new name if it was renamed. */
 export interface Gone { at: Loc; sure: boolean; to?: string }
-export interface Table { name: string; at: Loc; columns: Map<string, Column>; dropped: Map<string, Gone>; open: string | null; view: boolean }
+/** `dirs` are the folders that create the table; two of them are two accounts of the same database. */
+export interface Table { name: string; ns?: string; dirs?: Set<string>; at: Loc; columns: Map<string, Column>; dropped: Map<string, Gone>; open: string | null; view: boolean }
 export interface Fk { from: string; to: string; at: Loc }
 
 const str = (n: Node | undefined): string => n?.String?.sval ?? '';
 const SYSTEM = new Set(['ctid', 'xmin', 'xmax', 'cmin', 'cmax', 'tableoid', 'oid']);
-const OTHER = /\b(NVARCHAR|IDENTITY\s*\(|GETDATE\s*\(|DATETIME2|AUTO_INCREMENT|ENGINE\s*=|AUTOINCREMENT|VARCHAR2|SYSDATE)\b|\bSET\s+NOCOUNT\b|\[dbo\]|\bIF\s+(NOT\s+)?EXISTS\s*\(\s*SELECT|\bN'|\bCOL_LENGTH\s*\(|\bOBJECT_ID\s*\(|^\s*GO\s*$|`\w+`\s+\w+/im;
+/** Signs of each dialect. A script with none of them fits whichever database the others point to. */
+const TSQL = /\b(NVARCHAR|NCHAR|DATETIME2|DATETIMEOFFSET|SMALLDATETIME|UNIQUEIDENTIFIER|NONCLUSTERED|GETDATE|GETUTCDATE|SYSUTCDATETIME|SYSDATETIME|NEWID|SCOPE_IDENTITY|COL_LENGTH|OBJECT_ID|sp_rename|sp_executesql)\b|\bIDENTITY\s*\(\s*\d|\bSET\s+(NOCOUNT|XACT_ABORT|QUOTED_IDENTIFIER|ANSI_NULLS)\b|\[\w+\]\s*[.(]|\[\w+\]\s+\[?\w+|\bdbo\s*\.|^\s*GO\s*$|\bN'|@@\w|\bDECLARE\s+@|\bCREATE\s+OR\s+ALTER\b|\bIF\s+(NOT\s+)?EXISTS\s*\(\s*SELECT/im;
+const OTHER = /\b(AUTO_INCREMENT|ENGINE\s*=|AUTOINCREMENT|VARCHAR2|SYSDATE)\b|`\w+`\s+\w+/i;
+const POSTGRES = /\b(BIGSERIAL|SMALLSERIAL|SERIAL|JSONB|TIMESTAMPTZ|BYTEA|PLPGSQL|ILIKE|CREATE\s+EXTENSION|USING\s+GIN|gen_random_uuid)\b|[\w)']::\w|\$\$/i;
+export type Dialect = 'postgres' | 'sqlserver';
 
 export class Schema {
   tables = new Map<string, Table>();
@@ -24,14 +31,29 @@ export class Schema {
   notes: { at: Loc; text: string; kind: 'dialect' | 'syntax' }[] = [];
   /** Schema definitions exist in a form this tool does not read, so "missing" cannot be claimed. */
   unread: { at: Loc; what: string }[] = [];
-  private table(name: string): Table | undefined { return this.tables.get(name); }
+  dialect: Dialect = 'postgres';
+  /** Why no query can be judged, when that is so. */
+  declined: string | null = null;
+  private spelling = new Map<string, string>();
+  /** SQL Server compares names without case, so its names are kept in lower case and shown as first written. */
+  key = (name: string): string => { if (this.dialect !== 'sqlserver') return name; const k = name.toLowerCase(); if (!this.spelling.has(k)) this.spelling.set(k, name); return k; };
+  spell(key: string): string { return this.spelling.get(key) ?? key; }
+  table(name: string): Table | undefined { return this.tables.get(this.key(name)); }
+  column(t: Table | undefined, name: string): Column | undefined { return t?.columns.get(this.key(name)); }
 
   /**
    * Reads scripts in path order, except that a script changing a table waits for the one creating it.
    * Repositories often keep `infra/upgrade.sql` next to `schema.sql`.
    */
-  async addFiles(files: { path: string; text: string }[]): Promise<void> {
-    const names = (t: string, re: RegExp) => new Set([...t.matchAll(re)].map((m) => m[1].toLowerCase()));
+  async addFiles(files: { path: string; text: string }[], driver: Dialect | null = null): Promise<void> {
+    files = files.filter((f) => /\b(create|alter|drop)\s|\bsp_rename\b/i.test(f.text));
+    const bare = new Map(files.map((f) => [f, f.text.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'/g, (m) => (m[0] === "'" ? "''" : ' '))]));
+    const at = (re: RegExp) => files.find((f) => re.test(bare.get(f)!.replace(re === POSTGRES ? /(?!)/ : /\$(\w*)\$[\s\S]*?\$\1\$/g, '')));
+    const other = at(OTHER), ms = at(TSQL), pgs = at(POSTGRES);
+    if (other) { this.declined = 'the database is neither PostgreSQL nor SQL Server'; this.notes.push({ at: { file: other.path, line: 1 }, text: 'SQL for a database this tool does not read', kind: 'dialect' }); return; }
+    if (ms && pgs) { this.declined = 'the repository mixes SQL dialects'; this.notes.push({ at: { file: ms.path, line: 1 }, text: `SQL Server here, PostgreSQL in ${pgs.path}`, kind: 'dialect' }); return; }
+    if (ms || (driver === 'sqlserver' && !pgs)) this.dialect = 'sqlserver';
+    const names = (t: string, re: RegExp) => new Set([...t.replace(/[[\]]/g, '').matchAll(re)].map((m) => m[1].toLowerCase()));
     let left = files.map((f) => ({ ...f, makes: names(f.text, /\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:"?\w+"?\.)?"?(\w+)/gi), needs: names(f.text, /\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?\w+"?\.)?"?(\w+)/gi) }));
     while (left.length) {
       const next = left.find((f) => ![...f.needs].some((n) => !f.makes.has(n) && !this.tables.has(n) && left.some((o) => o !== f && o.makes.has(n)))) ?? left[0];
@@ -39,8 +61,7 @@ export class Schema {
     }
   }
   async addFile(path: string, text: string): Promise<void> {
-    if (!/\b(create|alter|drop)\s/i.test(text)) return;
-    if (OTHER.test(text.replace(/--[^\n]*|'(?:[^']|'')*'/g, "''").replace(/\$(\w*)\$[\s\S]*?\$\1\$/g, ''))) { this.notes.push({ at: { file: path, line: 1 }, text: 'not PostgreSQL', kind: 'dialect' }); return; }
+    if (this.dialect === 'sqlserver') { const lines = lineStarts(text); await this.applyScript(text, (off) => ({ file: path, line: lineAt(lines, off) })); return; }
     // Only the forward half of a migration describes the current database.
     const down = /^--\s*(\+goose\s+down|\+migrate\s+down|migrate:down|@down|rollback)\b/im.exec(text);
     let sql = down ? text.slice(0, down.index) : text;
@@ -52,7 +73,18 @@ export class Schema {
     await this.apply(sql, (off) => ({ file: path, line: lineAt(starts, off) }));
   }
 
+  /** Replays a Transact-SQL script. */
+  private async applyScript(sql: string, loc: (off: number) => Loc): Promise<void> {
+    const { changes, unread } = parseScript(sql, this.key);
+    for (const u of unread) this.unread.push({ at: loc(u.at), what: u.what });
+    for (const c of changes) {
+      const name = c.node.Broken?.relname ?? (c.guard === 'maybe' ? touched(c) : null);
+      if (name) { const t = this.tables.get(name); if (t || c.node.Broken) { (t ?? this.define(name, loc(c.at))).open = c.node.Broken ? 'a statement on this table could not be parsed' : 'changed only under some condition'; continue; } }
+      if (!c.node.Broken) await this.statement(c.node, (o) => loc(o ?? c.at), sql, loc);
+    }
+  }
   async apply(sql: string, loc: (off: number) => Loc, quiet = false): Promise<void> {
+    if (this.dialect === 'sqlserver') return this.applyScript(sql, loc);
     const bytes = byteMap(sql);
     let list: { node: Node; base: number }[] = [];
     try { list = ((await pg.parse(sql)).stmts ?? []).map((s) => ({ node: s.stmt, base: 0 })); }
@@ -77,16 +109,21 @@ export class Schema {
   }
   private define(name: string, at: Loc, view = false): Table {
     let t = this.table(name);
-    if (!t) { t = { name, at, columns: new Map(), dropped: new Map(), open: null, view }; this.tables.set(name, t); }
-    this.gone.delete(name);
+    const k = this.key(name);
+    if (!t) { t = { name: this.spell(k), at, columns: new Map(), dropped: new Map(), open: null, view }; this.tables.set(k, t); }
+    this.gone.delete(k);
     return t;
   }
   private async statement(n: Node, at: (o?: number) => Loc, sql: string, loc: (o: number) => Loc): Promise<void> {
     if (n.CreateStmt) {
       const c = n.CreateStmt; const existed = this.table(c.relation.relname); const t = this.define(c.relation.relname, at(c.relation.location));
-      if (existed && !c.if_not_exists) { t.at = at(c.relation.location); t.columns.clear(); t.dropped.clear(); }
+      const ns = /^(dbo|public)$/.test(c.relation.schemaname ?? 'public') ? '' : c.relation.schemaname; t.ns ??= ns;
+      // The same name in another schema, or a full dump kept beside the migrations, adds to what is known instead of replacing it.
+      const dir = posix.dirname(at(c.relation.location).file); const again = existed && ns === t.ns && posix.dirname(existed.at.file) === dir;
+      if (ns === t.ns) (t.dirs ??= new Set()).add(dir);
+      if (again && !c.if_not_exists) { t.at = at(c.relation.location); t.columns.clear(); t.dropped.clear(); }
       for (const e of c.tableElts ?? []) {
-        if (e.ColumnDef) this.column(t, e.ColumnDef, at);
+        if (e.ColumnDef) this.addColumn(t, e.ColumnDef, at);
         if (e.TableLikeClause) { const src = this.table(e.TableLikeClause.relation.relname); if (src) for (const [k, v] of src.columns) t.columns.set(k, v); else t.open = 'copies a table that was not found'; }
         if (e.Constraint?.contype === 'CONSTR_FOREIGN') this.fks.push({ from: t.name, to: e.Constraint.pktable.relname, at: at(e.Constraint.location) });
       }
@@ -95,7 +132,7 @@ export class Schema {
     } else if (n.AlterTableStmt) {
       const a = n.AlterTableStmt; const t = this.define(a.relation.relname, at(a.relation.location)); if (!t.columns.size && !t.view) t.open ??= 'altered, but its CREATE TABLE was not found';
       for (const { AlterTableCmd: cmd } of a.cmds ?? []) {
-        if (cmd?.subtype === 'AT_AddColumn') this.column(t, cmd.def.ColumnDef, at);
+        if (cmd?.subtype === 'AT_AddColumn') this.addColumn(t, cmd.def.ColumnDef, at);
         else if (cmd?.subtype === 'AT_DropColumn') {
           const had = t.columns.get(cmd.name); const where = at(a.relation.location);
           t.columns.delete(cmd.name); if (had) t.dropped.set(cmd.name, { at: where, sure: posix.dirname(had.at.file) === posix.dirname(where.file) });
@@ -105,15 +142,15 @@ export class Schema {
     } else if (n.RenameStmt) {
       const r = n.RenameStmt; const t = r.relation && this.table(r.relation.relname); if (!t) return;
       const where = at(r.relation.location); const sure = posix.dirname(t.at.file) === posix.dirname(where.file);
-      if (r.renameType === 'OBJECT_COLUMN') { const c = t.columns.get(r.subname); t.columns.delete(r.subname); t.columns.set(r.newname, { name: r.newname, at: where, type: c?.type ?? '' }); t.dropped.set(r.subname, { at: where, sure, to: r.newname }); t.dropped.delete(r.newname); }
-      else if (r.renameType === 'OBJECT_TABLE' || r.renameType === 'OBJECT_VIEW') { this.tables.delete(t.name); this.gone.set(t.name, { at: where, sure, to: r.newname }); t.name = r.newname; this.tables.set(r.newname, t); }
+      if (r.renameType === 'OBJECT_COLUMN') { const c = t.columns.get(r.subname); t.columns.delete(r.subname); t.columns.set(r.newname, { name: this.spell(r.newname), at: where, type: c?.type ?? '' }); t.dropped.set(r.subname, { at: where, sure, to: this.spell(r.newname) }); t.dropped.delete(r.newname); }
+      else if (r.renameType === 'OBJECT_TABLE' || r.renameType === 'OBJECT_VIEW') { this.tables.delete(r.relation.relname); this.gone.set(r.relation.relname, { at: where, sure, to: this.spell(r.newname) }); t.name = this.spell(r.newname); this.tables.set(r.newname, t); }
     } else if (n.DropStmt && /^OBJECT_(TABLE|VIEW|MATVIEW)$/.test(n.DropStmt.removeType)) {
       for (const o of n.DropStmt.objects) { const name = str(o.List.items.at(-1)); const t = this.table(name); if (t) { this.tables.delete(name); this.gone.set(name, { at: at(0), sure: posix.dirname(t.at.file) === posix.dirname(at(0).file) }); } }
     } else if (n.ViewStmt || n.CreateTableAsStmt) {
-      const rel = n.ViewStmt?.view ?? n.CreateTableAsStmt.into.rel; const q = n.ViewStmt?.query ?? n.CreateTableAsStmt.query; const names = n.ViewStmt ? n.ViewStmt.aliases : n.CreateTableAsStmt.into.colNames;
+      const rel = n.ViewStmt?.view ?? n.CreateTableAsStmt.into.rel; const q = n.ViewStmt ? n.ViewStmt.query : n.CreateTableAsStmt.query; const names = n.ViewStmt ? n.ViewStmt.aliases : n.CreateTableAsStmt.into.colNames;
       const t = this.define(rel.relname, at(rel.location), true); t.view = true; t.columns.clear();
-      const cols = names?.length ? names.map(str) : new Reader(this).shape(q.SelectStmt);
-      if (!cols) t.open = 'its columns come from a query with *'; else for (const c of cols) t.columns.set(c, { name: c, at: at(rel.location), type: '' });
+      const cols = names?.length ? names.map(str) : new Reader(this).shape(q?.SelectStmt);
+      if (!cols) t.open = 'its columns come from a query with *'; else for (const c of cols) t.columns.set(c, { name: this.spell(c), at: at(rel.location), type: '' });
     } else if (n.DoStmt || n.CreateFunctionStmt) {
       // PL/pgSQL bodies may change tables too. Pull those statements out rather than ignore them.
       const args = (n.DoStmt?.args ?? n.CreateFunctionStmt.options ?? []) as Node[]; const as = args.find((a) => a.DefElem?.defname === 'as')?.DefElem.arg;
@@ -126,8 +163,9 @@ export class Schema {
       }
     }
   }
-  private column(t: Table, d: Node, at: (o?: number) => Loc): void {
-    if (!t.columns.has(d.colname)) t.columns.set(d.colname, { name: d.colname, at: at(d.location), type: str(d.typeName?.names?.at(-1)) });
+  private addColumn(t: Table, d: Node, at: (o?: number) => Loc): void {
+    const dirs = t.columns.get(d.colname)?.dirs ?? new Set<string>(); dirs.add(posix.dirname(at(d.location).file));
+    if (!t.columns.has(d.colname)) t.columns.set(d.colname, { name: this.spell(d.colname), at: at(d.location), type: str(d.typeName?.names?.at(-1)), dirs });
     t.dropped.delete(d.colname);
     for (const { Constraint: c } of d.constraints ?? []) if (c?.contype === 'CONSTR_FOREIGN') this.fks.push({ from: t.name, to: c.pktable.relname, at: at(c.location) });
   }
@@ -146,13 +184,19 @@ export class Schema {
       }
       this.entities.set(entity, table); if (!cols.length) continue;
       const t = this.define(table, { file: src.path, line: e.line });
-      for (const c of cols) if (c.name === '*') t.open = 'has owned types'; else t.columns.set(c.name, { ...c, type: '' });
+      for (const c of cols) if (c.name === '*') t.open = 'has owned types'; else t.columns.set(this.key(c.name), { ...c, type: '' });
     }
   }
   /** Entity class name to table name. */
   entities = new Map<string, string>();
 }
 
+/** The table a conditional statement may or may not have changed. Adding something is taken at its word. */
+function touched(c: Change): string | null {
+  const a = c.node.AlterTableStmt;
+  if (a) return a.cmds.some((x: Node) => x.AlterTableCmd.subtype === 'AT_DropColumn') ? a.relation.relname : null;
+  return c.node.RenameStmt?.relation.relname ?? (c.node.DropStmt ? str(c.node.DropStmt.objects[0].List.items[0]) : null);
+}
 /** `:name`, `:'name'` and `:"name"` are filled in by psql. Quoted text is left alone. */
 function psqlVariables(sql: string): string {
   let out = '', from = 0;
@@ -207,6 +251,7 @@ export class Reader {
 
   private rel(rv: Node, ctes: Map<string, string[] | null>, write = false): Rel {
     const name: string = rv.relname; const alias = rv.alias?.aliasname ?? name;
+    if (rv.open) return { alias, cols: null, table: null };
     if (name.includes(HOLE) || alias.includes(HOLE)) { this.unsure++; return { alias, cols: null, table: null }; }
     if (!rv.schemaname && ctes.has(name)) { const c = ctes.get(name)!; return { alias, cols: c ? new Set(c) : null, table: null }; }
     if (/^(pg_catalog|information_schema)$/.test(rv.schemaname ?? '') || /^pg_/.test(name)) return { alias, cols: null, table: null };
@@ -214,10 +259,10 @@ export class Reader {
     if (!t) {
       const gone = this.schema.gone.get(name);
       if ((gone && !gone.sure) || (!gone && this.schema.unread.length)) this.unsure++;
-      else this.issues.push({ kind: 'table', name, candidates: near(name, [...this.schema.tables.keys()]), off: rv.location ?? 0, ...(gone ? { dropped: gone } : {}) });
+      else this.issues.push({ kind: 'table', name: this.schema.spell(name), candidates: near(name, [...this.schema.tables.keys()]).map((k) => this.schema.spell(k)), off: rv.location ?? 0, ...(gone ? { dropped: gone } : {}) });
       return { alias, cols: null, table: null };
     }
-    (write ? this.writes : this.reads).add(name); this.checked++;
+    (write ? this.writes : this.reads).add(t.name); this.checked++;
     if (rv.alias?.colnames?.length) return { alias, cols: null, table: t };
     return { alias, cols: t.open ? null : new Set(t.columns.keys()), table: t };
   }
@@ -283,7 +328,7 @@ export class Reader {
   private write(n: Node, ctes: Map<string, string[] | null>, outer: Scope[] = []): string[] | null {
     const s = n.InsertStmt ?? n.UpdateStmt ?? n.DeleteStmt ?? n.MergeStmt; if (!s) { this.unsure++; return null; }
     ctes = this.withs(s.withClause, ctes, outer);
-    const me = this.rel(s.relation, new Map(), true); const scope: Scope[] = [{ rels: [me] }, ...outer];
+    const me = this.rel(s.relation, s.viaCte ? ctes : new Map(), true); const scope: Scope[] = [{ rels: [me] }, ...outer];
     const target = (list: Node[] | undefined) => { for (const { ResTarget: r } of list ?? []) { if (r.name) this.column([{ rels: [me] }], [r.name], r.location, true); this.expr(r.val, ctes, scope); } };
     if (n.InsertStmt) {
       target(s.cols);
@@ -325,22 +370,26 @@ export class Reader {
     if (owner) {
       const rel = scope.flatMap((s) => s.rels).find((r) => r.alias === owner);
       if (!rel || !rel.cols) { if (!scope[0].rels.some((r) => r.cols?.has(owner))) this.unsure++; return; }
-      if (rel.cols.has(name) || SYSTEM.has(name)) return;
+      if (rel.cols.has(name) || SYSTEM.has(name)) { this.disputed(rel, name); return; }
       this.miss(name, [rel], off); return;
     }
     let open = false;
     for (const s of scope) {
       if (s.names?.has(name)) return;
-      for (const r of s.rels) { if (r.alias === name && !target) return; if (!r.cols) open = true; else if (r.cols.has(name) || SYSTEM.has(name)) return; }
+      for (const r of s.rels) { if (r.alias === name && !target && this.schema.dialect === 'postgres') return; if (!r.cols) open = true; else if (r.cols.has(name) || SYSTEM.has(name)) { this.disputed(r, name); return; } }
     }
     if (open) { this.unsure++; return; }
     this.miss(name, scope.flatMap((s) => s.rels), off);
+  }
+  /** Migrations and a dump beside them may disagree about a column. Then nobody can say whether it exists. */
+  private disputed(r: Rel, name: string): void {
+    const t = r.table; const c = t?.columns.get(name); if (c?.dirs && t!.dirs && t!.dirs.size > 1 && ![...t!.dirs].every((d) => c.dirs!.has(d))) this.unsure++;
   }
   private miss(name: string, rels: Rel[], off: number): void {
     const tables = [...new Set(rels.map((r) => r.table).filter((t): t is Table => !!t))];
     const drop = tables.map((t) => t.dropped.get(name)).find(Boolean);
     if ((drop && !drop.sure) || this.schema.unread.some((u) => u.what.startsWith('dynamic'))) { this.unsure++; return; }
-    this.issues.push({ kind: 'column', name, ...(tables.length === 1 ? { table: tables[0].name } : {}), candidates: near(name, rels.flatMap((r) => [...(r.cols ?? [])])), off, ...(drop ? { dropped: drop } : {}) });
+    this.issues.push({ kind: 'column', name: this.schema.spell(name), ...(tables.length === 1 ? { table: tables[0].name } : {}), candidates: near(name, rels.flatMap((r) => [...(r.cols ?? [])])).map((k) => this.schema.spell(k)), off, ...(drop ? { dropped: drop } : {}) });
   }
 }
 function outName(v: Node | undefined): string {
@@ -361,17 +410,21 @@ export function near(name: string, all: string[]): string[] {
 
 // ------------------------------------------------------------------ SQL written inside code
 
-export const SQL_START = /^\s*(?:--[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*\(?\s*(select|insert\s+into|update|delete\s+from|with|merge\s+into|create|alter)\b/i;
+export const SQL_START = /^[\s;]*(?:--[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*\(?\s*(select|insert\s+(?:into\b|[\w.[\]]+\s*\()|update|delete\s+(?:from|\w+\s+from\s+[\w.[\]]+\s+(?:as\s+)?\w+\s+(?:with|inner|left|join|where|cross))|with|merge\s+(?:into|top|[\w.[\]]+\s+(?:(?:as\s+)?\w+\s+)?(?:using|with\s*\())|create|alter|(?:if|while)\s+(?:not\s+)?(?:exists|object_id|col_length)\s*\(|declare\s+@|set\s+(?:nocount|xact_abort)|begin\s+(?:tran|try))(?<=\(|\b)/i;
 export interface Query { at: Loc; node: Syn; sql: string; reads: string[]; writes: string[]; issues: (Issue & { at: Loc })[]; unsure: string | null; ddl: boolean }
 
 /** Turns a string with unknown parts into SQL the parser accepts, remembering where each piece came from. */
-function assemble(sym: Sym, as: 'param' | 'name'): { sql: string; source(off: number): { src: Source; off: number } | null } {
+function assemble(sym: Sym, as: 'param' | 'name', tsql = false): { sql: string; source(off: number): { src: Source; off: number } | null } {
   const segs: { at: number; len: number; src: Syn | null; off: number }[] = []; let sql = ''; let n = 0; let quote: string | null = null;
   const put = (t: string, src: Syn | null, off: number) => { segs.push({ at: sql.length, len: t.length, src, off }); sql += t; };
   for (const p of sym) {
     // A constant is part of the text where SQL needs a name, and a parameter everywhere else.
     if (!isLit(p) && p.text !== undefined && !quote && /\b(from|join|into|update|table|only)\s+("?\w+"?\.)?"?$/i.test(sql)) { put(p.text, null, 0); continue; }
-    if (!isLit(p)) { put(quote ? 'x' : as === 'param' ? `$${++n}` : `${HOLE}_${++n}`, null, 0); continue; }
+    if (!isLit(p)) {
+      // Glued to a word, an unknown may complete a name as well as start the next clause: then that name is unknown too.
+      const glued = as === 'param' && !quote && /[\p{L}_#][\p{L}\p{N}_@#]*$/u.test(sql);
+      put(quote ? 'x' : as === 'name' ? `${HOLE}_${++n}` : glued ? `${HOLE}_${++n}${tsql ? ` $${++n}` : ''}` : `$${++n}`, null, 0); continue;
+    }
     const t = p.lit; let from = 0; const off = p.off ?? -1; const src = p.at ?? null;
     const swap = (i: number, len: number) => { if (i > from) put(t.slice(from, i), src, off < 0 ? -1 : off + from); put(`$${++n}`, null, 0); from = i + len; };
     for (let i = 0; i < t.length; i++) {
@@ -382,7 +435,8 @@ function assemble(sym: Sym, as: 'param' | 'name'): { sql: string; source(off: nu
       if (c === '$') { const tag = /^\$[A-Za-z_]*\$/.exec(t.slice(i, i + 40))?.[0]; if (tag) { quote = tag; i += tag.length - 1; continue; } }
       const rest = t.slice(i, i + 80);
       const m = /^%\(\w+\)s|^%s|^\{\d+\}/.exec(rest) ?? (/[\w:@]/.test(t[i - 1] ?? '') ? null : /^:[A-Za-z_]\w*|^@[A-Za-z_]\w*/.exec(rest)) ?? (c === '?' && /[\s,(=]/.test(t[i - 1] ?? ' ') ? /^\?(?=\s*($|[,);:])|\s+(?:and|or|limit|offset|order|group|returning|is|then|else|end|as|from|where|on)\b)/i.exec(rest) : null);
-      if (m) { swap(i, m[0].length); i += m[0].length - 1; }
+      // T-SQL variables are read as they are: one may also be a table.
+      if (m && !(tsql && c === '@')) { swap(i, m[0].length); i += m[0].length - 1; }
     }
     if (from < t.length) put(t.slice(from), src, off < 0 ? -1 : off + from);
   }
@@ -392,6 +446,7 @@ function assemble(sym: Sym, as: 'param' | 'name'): { sql: string; source(off: nu
 /** `bound` has every interpolation as an unknown value, the way parameterised queries treat it; `spliced` has constants filled in. */
 export async function readQuery(bound: Sym, spliced: Sym, node: Syn, schema: Schema): Promise<Query | null> {
   const at: Loc = { file: node.src.path, line: node.line };
+  if (schema.dialect === 'sqlserver') return readTsql(bound, spliced, node, schema, at);
   for (const [sym, as] of [[bound, 'param'], [spliced, 'param'], [spliced, 'name']] as const) {
     const a = assemble(sym, as); let stmts: Node[];
     try { stmts = ((await pg.parse(a.sql)).stmts ?? []).map((s) => s.stmt); } catch { continue; }
@@ -403,7 +458,22 @@ export async function readQuery(bound: Sym, spliced: Sym, node: Syn, schema: Sch
     const issues = r.issues.map((i) => { const s = a.source(bytes.char(i.off)); return { ...i, at: s ? { file: s.src.path, line: lineAt(s.src.lines, s.off) } : at }; });
     return { at, node, sql: a.sql, reads: [...r.reads], writes: [...r.writes], issues, unsure: r.unsure ? 'one of its tables or columns could not be pinned down' : null, ddl };
   }
-  const text = assemble(bound, 'param').sql;
+  return unread(assemble(bound, 'param').sql, node, at);
+}
+function unread(text: string, node: Syn, at: Loc): Query | null {
   return SQL_START.test(text) && /\b(from|into|set|table|values)\b/i.test(text) ? { at, node, sql: text, reads: [], writes: [], issues: [], unsure: 'this SQL is assembled at run time', ddl: false } : null;
+}
+function readTsql(bound: Sym, spliced: Sym, node: Syn, schema: Schema, at: Loc): Query | null {
+  let best: { a: ReturnType<typeof assemble>; q: ReturnType<typeof parseQuery> } | null = null;
+  for (const [sym, as] of [[bound, 'param'], [spliced, 'param'], [spliced, 'name']] as const) {
+    const a = assemble(sym, as, true);
+    if (/\b(create|alter|into)\b/i.test(a.sql)) { const s = parseScript(a.sql, schema.key); if (s.changes.length) return { at, node, sql: a.sql, reads: [], writes: [], issues: [], unsure: null, ddl: true }; }
+    try { const q = parseQuery(a.sql, schema.key); if (q.stmts.length && (!best || !q.spliced)) best = { a, q }; if (!q.spliced) break; }
+    catch (e) { if (!(e instanceof Unknown)) throw e; }
+  }
+  if (!best) return unread(assemble(bound, 'param', true).sql, node, at);
+  const { a, q } = best; const r = new Reader(schema); for (const s of q.stmts) r.statement(s);
+  const issues = r.issues.map((i) => { const s = a.source(i.off); return { ...i, at: s ? { file: s.src.path, line: lineAt(s.src.lines, s.off) } : at }; });
+  return { at, node, sql: a.sql, reads: [...r.reads], writes: [...r.writes], issues, unsure: q.spliced ? 'part of this SQL is added at run time' : r.unsure ? 'one of its tables or columns could not be pinned down' : null, ddl: false };
 }
 export async function applyCodeDdl(q: Query, schema: Schema): Promise<void> { await schema.apply(q.sql, () => q.at); }

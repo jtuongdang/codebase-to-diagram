@@ -11,6 +11,12 @@ export interface Tree { root: string; files: string[]; read(path: string): strin
 
 export function isTest(path: string): boolean { return TEST.test(path); }
 
+/** SQL Server Management Studio saves scripts as UTF-16. */
+export function decode(b: Buffer): string {
+  const text = b[0] === 0xff && b[1] === 0xfe ? b.toString('utf16le') : b[0] === 0xfe && b[1] === 0xff ? Buffer.from(b.subarray(0, b.length & ~1)).swap16().toString('utf16le') : b.toString('utf8');
+  return text.replace(/^\uFEFF/, '');
+}
+
 /** Lists the repository. Only names are listed for `.env` files; their contents are never read. */
 export function openTree(root: string, exclude: string[] = []): Tree {
   root = realpathSync(root);
@@ -48,7 +54,7 @@ export function openTree(root: string, exclude: string[] = []): Tree {
     read(p) {
       if (/(^|\/)\.env(\.(?!example$|sample$|template$)[^/]*)?$/.test(p)) throw new Error('refusing to read ' + p);
       let t = cache.get(p);
-      if (t === undefined) { t = readFileSync(join(root, p), 'utf8').replace(/^\uFEFF/, ''); cache.set(p, t); }
+      if (t === undefined) { t = decode(readFileSync(join(root, p))); cache.set(p, t); }
       return t;
     },
   };

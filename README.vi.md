@@ -24,7 +24,7 @@ Công cụ chạy offline, không cần AI hay API key, và không bao giờ ch�
 | API → database | Thiếu bảng hoặc cột, `INSERT` dư giá trị, kể cả cột đã bị migration sau đổi tên hoặc xóa |
 | Container | Host hoặc `depends_on` không phải service, biến bắt buộc lúc khởi động mà Compose không khai báo |
 
-Công cụ lần theo code đúng như cách người ta viết: hàm bọc request, `axios.create`, props truyền qua component, `lazy()`, prefix `MapGroup` truyền qua nhiều file, rewrite của nginx. SQL được đọc bằng chính parser của PostgreSQL.
+Công cụ lần theo code đúng như cách người ta viết: hàm bọc request, `axios.create`, props truyền qua component, `lazy()`, prefix `MapGroup` và router Express truyền qua nhiều file, rewrite của nginx. PostgreSQL được đọc bằng chính parser của nó, SQL Server bằng một bộ đọc T-SQL nhỏ, gặp cú pháp lạ thì báo "chưa chắc chắn".
 
 ## Có tin được không?
 
@@ -34,13 +34,17 @@ Công cụ hay báo nhầm sẽ sớm bị tắt, nên mỗi liên kết nhận 
 - **Đã xác minh**: tìm thấy cả hai đầu, kèm file và dòng.
 - **Chưa chắc chắn**: có phần chỉ biết khi chạy. Phần này được đếm và giải thích, không bao giờ bị báo là lỗi.
 
-Đo trên hai ứng dụng ASP.NET Core thật đang chạy tốt: xác minh được 113/117 lời gọi và 149/153 câu SQL, không báo nhầm lần nào. Sau đó chọn mẫu một số route và cột, phá từng chỗ một trên bản sao:
+Đo trên hai ứng dụng ASP.NET Core thật đang chạy tốt: xác minh được 112/117 lời gọi và 149/153 câu SQL, không báo nhầm lần nào. Sau đó phá từng chỗ một: mọi route có màn hình gọi tới, và một số cột chọn mẫu:
 
 | Chỗ bị phá | Tìm ra |
 |---|---|
-| Đổi tên route | 38/38 |
-| Đổi HTTP method | 20/20 |
+| Đổi tên route | 76/77 |
+| Đổi HTTP method | 80/81 |
 | Đổi tên cột | 19/20 |
+
+Ứng dụng thứ ba viết bằng Java trên SQL Server thì không lành như vậy. Trong 784 câu SQL có 728 câu kiểm tra được, và lộ ra 14 bảng, cột không tồn tại. Từng cái đã được xác nhận bằng cách tìm riêng trong các script: không chỗ nào tạo ra chúng. Thử đổi tên từng cột trong bộ nhớ thì bắt được 39/40, cái còn lại là cột không câu SQL nào dùng.
+
+Express được đo trên hai backend mã nguồn mở là [node-express-boilerplate](https://github.com/hagopj13/node-express-boilerplate) và [một bản RealWorld](https://github.com/gothinkster/node-express-realworld-example-app). Cả 34 route đều được đọc đúng. Hai dự án này không có frontend nên lời gọi lấy từ test và chú thích của chính họ. Trong 33 lời gọi có 2 chỗ ghi sai đường dẫn, và cả hai đều bị phát hiện. Sau đó đổi lần lượt từng từ cố định và từng method mà lời gọi cần tới: 69/74 được báo là chỗ đứt, 5 còn lại được báo "chưa chắc chắn".
 
 Cột bị sót là cột không câu truy vấn nào nhắc tên. Đây là mẫu nhỏ, cùng một kiểu dự án. Với repo của bạn có thể còn chỗ chưa tốt, hãy [báo lại](https://github.com/jtuongdang/codebase-to-diagram/issues).
 
@@ -67,8 +71,8 @@ Rồi hỏi *"frontend còn khớp với API không?"*. Trợ lý chạy công c
 | | Kiểm tra được | Chưa kiểm tra |
 |---|---|---|
 | Phía gọi | JavaScript, TypeScript: fetch, axios, ky, Angular `HttpClient`, jQuery, `XMLHttpRequest` | Client sinh tự động, RTK Query, ứng dụng di động |
-| API | ASP.NET Core (minimal và controller), Spring, FastAPI | Express, NestJS, Next.js, Flask, Django, Go, Rails, Laravel... |
-| Database | Script PostgreSQL, snapshot EF Core, SQL trong C#, Java, Python, JS, TS | SQL Server, MySQL. Chưa kiểm tra truy vấn ORM |
+| API | ASP.NET Core (minimal và controller), Spring, FastAPI, Express 4 và 5 | NestJS, Next.js, Flask, Django, Go, Rails, Laravel... |
+| Database | Script PostgreSQL và SQL Server, snapshot EF Core, SQL trong C#, Java, Python, JS, TS | MySQL, SQLite, Oracle. Chưa kiểm tra thân stored procedure và truy vấn ORM |
 | Môi trường chạy | Docker Compose, nginx, proxy của Vite, Angular, webpack | Kubernetes, Terraform |
 
 Gặp backend, ORM hoặc loại SQL chưa đọc được, công cụ hạ mức chắc chắn chứ không đoán.

@@ -8,8 +8,8 @@ import type { Schema } from './sql.ts';
  */
 export function ormTables(tree: Tree, schema: Schema): void {
   const known = (name: string, file: string, line: number) => {
-    if (schema.tables.has(name)) return;
-    schema.tables.set(name, { name, at: { file, line }, columns: new Map(), dropped: new Map(), open: 'declared through an ORM', view: false });
+    if (schema.table(name)) return;
+    schema.tables.set(schema.key(name), { name, at: { file, line }, columns: new Map(), dropped: new Map(), open: 'declared through an ORM', view: false });
   };
   const snapshot = tree.files.some((f) => /ModelSnapshot\.cs$/.test(f));
   // Attributes may sit in a different project from the DbContext, so C# is read in two passes.
