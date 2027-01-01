@@ -1,5 +1,7 @@
 # Codebase to Diagram
 
+[![npm version](https://img.shields.io/npm/v/codebase-to-diagram.svg?logo=npm)](https://www.npmjs.com/package/codebase-to-diagram)
+
 **Find where your frontend, API, database and Docker Compose no longer agree. Get a picture of the break.**
 
 [Tiếng Việt](README.vi.md)
